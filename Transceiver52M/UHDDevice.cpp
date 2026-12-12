@@ -716,6 +716,12 @@ bool uhd_device::stop()
 void uhd_device::setPriority()
 {
 	uhd::set_thread_priority_safe();
+#if defined(__APPLE__)
+	// One GSM frame is 8 timeslots of 0.577 ms = 4.615 ms. The receive thread has to
+	// finish its work on each burst well inside that, so ask for a Mach time-constraint
+	// slot of a third of a frame, due within 4 ms. (No-op if OPENBTS_NO_REALTIME is set.)
+	setRealtimeThread(4615000, 1500000, 4000000);
+#endif
 	return;
 }
 
