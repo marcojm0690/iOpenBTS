@@ -40,7 +40,7 @@ find_bin() {	# candidate...; prints the first executable one, or nothing
 }
 OPENBTS_BIN=$(find_bin "$OPENBTS_ROOT_DIR/OpenBTS" "$TOP/apps/OpenBTS")
 [ -n "$OPENBTS_BIN" ] || { echo "setup-db.sh: OpenBTS is not built or installed" >&2; exit 1; }
-# sipauthserve and smqueue are separate projects (see preinstall-macos.sh); without them
+# sipauthserve and smqueue are separate projects (see preinstall.sh); without them
 # only OpenBTS' own database is created.
 SIPAUTH_BIN=$(find_bin "$PREFIX/sbin/sipauthserve" "$TOP/deps/subscriberRegistry/apps/sipauthserve")
 SMQUEUE_BIN=$(find_bin "$PREFIX/sbin/smqueue" "$TOP/deps/smqueue/smqueue/smqueue")
