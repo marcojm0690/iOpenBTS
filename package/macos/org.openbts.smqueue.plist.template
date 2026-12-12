@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.openbts.smqueue</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@PREFIX@/sbin/smqueue</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>@OPENBTS_ROOT_DIR@</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>@OPENBTS_LOG_DIR@/smqueue.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>@OPENBTS_LOG_DIR@/smqueue.err.log</string>
+</dict>
+</plist>
