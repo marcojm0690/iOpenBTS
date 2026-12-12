@@ -1,7 +1,9 @@
 #!/bin/bash
+# Read or set an OpenBTS configuration key: openbtsconfig KEY [VALUE]
+DB=${OpenBTSConfigFile:-/opt/openbts/etc/OpenBTS/OpenBTS.db}
 if [ $# -eq '1' ]
 then
-	sqlite3 /etc/OpenBTS/OpenBTS.db "select KEYSTRING,VALUESTRING from CONFIG where KEYSTRING like '%$1%'";
+	sqlite3 "$DB" "select KEYSTRING,VALUESTRING from CONFIG where KEYSTRING like '%$1%'";
 else
-	sqlite3 /etc/OpenBTS/OpenBTS.db "insert or replace into CONFIG (VALUESTRING,KEYSTRING) values ('$2','$1')";
+	sqlite3 "$DB" "insert or replace into CONFIG (VALUESTRING,KEYSTRING) values ('$2','$1')";
 fi

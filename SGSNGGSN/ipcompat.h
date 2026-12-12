@@ -1,11 +1,11 @@
 /*
-* Linux-style IP/TCP/UDP header structs for platforms whose libc names them differently.
+* Linux-style IP/TCP/UDP header structs.
 *
 * The GGSN packet code was written against glibc's <netinet/ip.h>, <netinet/tcp.h>
 * and <netinet/udp.h>: struct iphdr {ihl, tot_len, saddr, daddr...}, struct tcphdr
 * {source, dest, seq, ack_seq, syn...} and struct udphdr {source, dest, len}. BSD and
 * macOS spell all of these differently (struct ip {ip_hl, ip_len, ip_src...},
-* th_sport, uh_sport...), so on those systems the Linux layouts are declared here.
+* th_sport, uh_sport...), so the Linux layouts are declared here.
 *
 * Include this instead of the three system headers. It must come after any other
 * include that needs the system tcphdr/udphdr, because on macOS the names tcphdr
@@ -20,14 +20,10 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#if defined(__APPLE__)
 #include <netinet/in_systm.h>
-#endif
 #include <netinet/ip.h>
 #include <netinet/tcp.h>
 #include <netinet/udp.h>
-
-#if defined(__APPLE__)
 
 struct iphdr {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -90,7 +86,5 @@ static_assert(offsetof(struct linux_tcphdr, ack_seq) == 8, "tcphdr.ack_seq");
 static_assert(offsetof(struct linux_tcphdr, window) == 14, "tcphdr.window");
 static_assert(sizeof(struct linux_udphdr) == 8, "udphdr must be 8 bytes");
 static_assert(offsetof(struct linux_udphdr, len) == 4, "udphdr.len");
-
-#endif // __APPLE__
 
 #endif

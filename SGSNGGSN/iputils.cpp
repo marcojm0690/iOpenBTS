@@ -30,23 +30,14 @@
 
 #include "ipcompat.h"
 
-#if defined(__linux__)
-#include <linux/if.h>			// pat added.
-#include <linux/if_tun.h>			// pat added.
-#else
 #include <net/if.h>
-#if defined(__APPLE__)
 #include <sys/sockio.h>
-#endif
-#endif
 #include <sys/ioctl.h>			// pat added.	This defines NCC, which is bad, because used in GSMConfig.h
-#if defined(__APPLE__)
 #include <sys/uio.h>
 #include <sys/sysctl.h>
 #include <sys/kern_control.h>
 #include <sys/sys_domain.h>
 #include <net/if_utun.h>
-#endif
 #include <ifaddrs.h>
 #undef NCC	// Just in case you want to include GSM files later.
 #include <assert.h>				// pat added
@@ -131,17 +122,6 @@ EXPORT char *ip_sockaddr2a(void * /*struct sockaddr * */ sap,char *buf)
 // Note that if you want to bind to a non-local address must set the ip_nonlocal_bind
 // kernel option set in /proc.  Update: that did not work, so use ip_addr_add()
 // on the ethernet card if you want to send directly to the machine.
-EXPORT int ip_add_addr(char *ifname, int32_t ipaddr, int maskbits)
-{
-	char fulladdr[100];
-	sprintf(fulladdr,"%s/%d",ip_ntoa(ipaddr,NULL),maskbits);
-	if (fork() == 0) {
-		execl("/sbin/ip","ip","addr","add",fulladdr,"dev",ifname,NULL);
-		exit(0);	// Just in case.
-	}
-	return 0;
-}
-
 EXPORT const char *ip_proto_name(int ipproto)
 {
 	static char buf[10];
@@ -300,7 +280,6 @@ EXPORT int runcmd(const char *path, ...)
 // The addrstr is the tunnel address and must include the mask, eg: "192.168.2.0/24"
 EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr, int maskbits)
 {
-#if defined(__APPLE__)
 	// macOS has no /dev/net/tun. A utun interface is made by connecting a control
 	// socket to the kernel's utun control; the kernel picks the unit number, so
 	// the configured tunnel name (tname) cannot be honoured. Needs root.
@@ -358,52 +337,6 @@ EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr
 		return -1;
 	}
 	return fd;
-#elif !defined(__linux__)
-	(void)tname; (void)addrstr;
-	MGERROR("ip_tun_open: tun devices not supported on this platform\n");
-	return -1;
-#else
-	struct ifreq ifr;
-	int fd;
-	const char *clonedev = "/dev/net/tun";
-	if ((fd = open(clonedev,O_RDWR)) < 0) {
-		// Hmmph.  Try to create the tunnel device.
-		runcmd("/sbin/modprobe","modprobe","tun",NULL);
-		runcmd("/sbin/modprobe","modprobe","ipip",NULL);
-		sleep(2);
-	}
-	if ((fd = open(clonedev,O_RDWR)) < 0) {
-		MGERROR("error: Could not open: %s\n",clonedev);
-		return -1;
-	}
-
-	// This attaches to our existing mstun interface, if any, because
-	// of the magic TUNSETPERSIST flag.
-	memset(&ifr,0,sizeof(ifr));
-	strcpy(ifr.ifr_name,tname);
-	ifr.ifr_flags = IFF_TUN | IFF_NO_PI;	// Disable packet info.
-	if (ioctl(fd,TUNSETIFF,&ifr) < 0) {
-		MGERROR("could not create tunnel %s: ioctl error: %s\n",tname,strerror(errno));
-		return -1;
-	}
-	if (ioctl(fd,TUNSETPERSIST,1) < 0) {
-		MGERROR("could not setpersist tunnel %s: ioctl error: %s\n",tname,strerror(errno));
-	}
-
-	// This (and only this) magic works:
-	// We invoke with:
-	// ./miniggsn -v -t 192.168.1.75/32 -f 192.168.1.75 router
-	// or: ./miniggsn -v -t 192.168.2.0/24 -f 192.168.2.1 router
-	runcmd("/sbin/ip","ip","link","set",tname,"up",NULL);
-	// TODO: Instead of individual routes, we can also do:
-	// ip route add to 192.168.3.0/24 dev mstun  # Note you must use .0, not .1
-	//runcmd("/sbin/ip","ip","route","add","to",options.from,"dev",tname,NULL);
-	runcmd("/sbin/ip","ip","route","add","to",addrstr,"dev",tname,NULL);
-	// Establishing a "forwarding route" causes linux proxy-arp to automagically add an ARP
-	// for mstun, even though it has the "NOARP" option set.  What a mess.
-
-	return fd;
-#endif
 }
 
 // Read one IPv4 packet from the tunnel into buf, returning its length (negative on error).
@@ -412,7 +345,6 @@ EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr
 // to any new interface; the GGSN is IPv4 only, so that is dropped.
 EXPORT int ip_tun_read(int fd, void *buf, size_t maxlen)
 {
-#if defined(__APPLE__)
 	for (;;) {
 		uint32_t af;
 		struct iovec iov[2];
@@ -424,15 +356,11 @@ EXPORT int ip_tun_read(int fd, void *buf, size_t maxlen)
 		if (af != htonl(AF_INET)) { continue; }
 		return (int) (n - sizeof(af));
 	}
-#else
-	return read(fd,buf,maxlen);
-#endif
 }
 
 // Write one IP packet to the tunnel, returning its length (negative on error).
 EXPORT int ip_tun_write(int fd, const void *buf, size_t len)
 {
-#if defined(__APPLE__)
 	uint32_t af = htonl((len > 0 && (((const unsigned char*)buf)[0] >> 4) == 6) ? AF_INET6 : AF_INET);
 	struct iovec iov[2];
 	iov[0].iov_base = &af;				iov[0].iov_len = sizeof(af);
@@ -440,37 +368,16 @@ EXPORT int ip_tun_write(int fd, const void *buf, size_t len)
 	ssize_t n = writev(fd,iov,2);
 	if (n < 0) { return -1; }
 	return n >= (ssize_t) sizeof(af) ? (int) (n - sizeof(af)) : 0;
-#else
-	return write(fd,buf,len);
-#endif
-}
-
-static int setprocoption(const char *procfn)
-{
-	int fd;
-	const char *str = "1\n";
-	fd = open(procfn,1);
-	if (fd < 0) { MGERROR("Can not open file %s error: %s\n",procfn,strerror(errno)); return 2;}
-	int __attribute__((unused)) foobar=write(fd,str,2);	// the foobar shuts up g++
-	close(fd);
-	return 0;
 }
 
 void ip_init()
 {
-#if defined(__APPLE__)
-	// Forward packets between the tunnel and the uplink. There is no equivalent of
-	// ip_nonlocal_bind. Needs root, like everything else about GPRS here.
+	// Forward packets between the tunnel and the uplink. Needs root, like everything else
+	// about GPRS here.
 	int one = 1;
 	if (sysctlbyname("net.inet.ip.forwarding",NULL,NULL,&one,sizeof(one)) < 0) {
 		MGERROR("could not enable net.inet.ip.forwarding: %s\n",strerror(errno));
 	}
-#else
-	// Enable port forwarding and non-local bind
-	if (setprocoption("/proc/sys/net/ipv4/ip_forward")) /*exit(2)*/ ;
-	// This did not work:
-	if (setprocoption("/proc/sys/net/ipv4/ip_nonlocal_bind")) /*exit(2)*/ ;
-#endif
 }
 
 static int ip_getDnsDefault(uint32_t *dns)

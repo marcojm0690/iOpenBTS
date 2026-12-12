@@ -1713,8 +1713,8 @@ void Parser::addCommands()
 	mCommandName = string("OpenBTS");
 	addCommand("uptime", uptime, "-- show BTS uptime and BTS frame number.");
 	addCommand("help", showHelp, "[command] -- list available commands or gets help on a specific command.");
-	addCommand("restart", exit_function, "[wait] -- restart OpenBTS (if running from upstart), shut down if manually run, either immediately, or waiting for existing calls to clear with a timeout in seconds");
-	addCommand("shutdown", nop, "[] -- shut down via upstart OpenBTS.  If OpenBTS was not started via upstart, it is a no op.");
+	addCommand("restart", exit_function, "[wait] -- restart OpenBTS (if running from launchd with KeepAlive), shut down if manually run, either immediately, or waiting for existing calls to clear with a timeout in seconds");
+	addCommand("shutdown", nop, "[] -- shut down OpenBTS via launchd.  If OpenBTS was not started via launchd, it is a no op.");
 	addCommand("tmsis", tmsis, tmsisHelp);
 	addCommand("sendsms", sendsms, "IMSI src# message... -- send direct SMS to IMSI on this BTS, addressed from source number src#.");
 	addCommand("sendsimple", sendsimple, "IMSI src# message... -- send SMS to IMSI via SIP interface, addressed from source number src#.");

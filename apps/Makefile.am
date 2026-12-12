@@ -50,7 +50,7 @@ ourlibs = \
 	$(ORTP_LIBS)
 
 OpenBTS_SOURCES = OpenBTS.cpp GetConfigurationKeys.cpp
-OpenBTS_LDADD = $(ourlibs) -ldl $(ORTP_LIBS) -la53 $(COREDUMPER_LIBS)
+OpenBTS_LDADD = $(ourlibs) -ldl $(ORTP_LIBS) -la53
 OpenBTS_LDFLAGS = $(GPROF_OPTIONS) -rdynamic
 
 clilibs= \
@@ -64,22 +64,16 @@ JSONEventsClient_SOURCES = JSONEventsClient.cpp
 JSONEventsClient_LDADD = $(NODEMANAGER_LA)
 
 EXTRA_DIST = \
-	CLI \
 	OpenBTS.example.sql \
-	openbts.conf \
-	iptables.rules \
 	pf.openbts.conf \
-	logrotated.OpenBTS \
 	openbtsconfig \
 	OpenBTSDo \
-	rsyslogd.OpenBTS.conf \
 	generateConfigTable.sh \
 	exportConfigTable.sh \
 	importConfigTable.sh \
 	generateTeX.sh
 
-if DARWIN
-# macOS: everything lives under the configured directories (default prefix
+# Everything lives under the configured directories (default prefix
 # /opt/openbts). No Upstart, rsyslog, logrotate or /home/openbts; the services
 # are launchd daemons, installed with their paths filled in.
 LAUNCHD_DIR = /Library/LaunchDaemons
@@ -99,24 +93,3 @@ install: OpenBTS OpenBTSCLI
 		$(PLIST_SUBST) "$(top_srcdir)/package/macos/org.openbts.$$p.plist.template" \
 			> "$(DESTDIR)$(LAUNCHD_DIR)/org.openbts.$$p.plist" || exit 1; \
 	done
-else
-install: OpenBTS OpenBTSCLI
-	mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
-	install OpenBTS "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
-	install OpenBTSCLI "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
-	install OpenBTSDo "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
-	chmod +x "$(DESTDIR)$(OPENBTS_ROOT_DIR)/OpenBTSDo"
-	install .gdbinit "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
-	mkdir -p "$(DESTDIR)/etc/init/"
-	install openbts.conf "$(DESTDIR)/etc/init/"
-	mkdir -p "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
-	install iptables.rules "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
-	install OpenBTS.example.sql "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
-	mkdir -p "$(DESTDIR)/etc/rsyslog.d/"
-	mkdir -p "$(DESTDIR)/etc/logrotate.d/"
-	install rsyslogd.OpenBTS.conf "$(DESTDIR)/etc/rsyslog.d/OpenBTS.conf"
-	install logrotated.OpenBTS "$(DESTDIR)/etc/logrotate.d/OpenBTS"
-	mkdir -p "$(DESTDIR)/home/openbts/"
-	install CLI "$(DESTDIR)/home/openbts/"
-	install openbtsconfig "$(DESTDIR)/home/openbts/"
-endif

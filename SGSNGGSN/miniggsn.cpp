@@ -93,15 +93,8 @@
 
 #include "ipcompat.h"
 
-#if defined(__linux__)
-#include <linux/if.h>			// pat added.
-#include <linux/if_tun.h>			// pat added.
-#else
 #include <net/if.h>
-#if defined(__APPLE__)
 #include <sys/sockio.h>
-#endif
-#endif
 //#include <sys/ioctl.h>			// pat added, then removed because it defines NCC used in GSMConfig.
 #include <assert.h>				// pat added
 #include <stdarg.h>				// pat added

@@ -149,14 +149,6 @@ pid_t gTransceiverPid = 0;
 
 void startTransceiver()
 {
-	//if local kill the process currently listening on this port
-#ifdef __linux__
-	if (gConfig.getStr("TRX.IP") == "127.0.0.1"){
-		char killCmd[32];
-		snprintf(killCmd,31,"fuser -k -n udp %d",(int)gConfig.getNum("TRX.Port"));
-		if (system(killCmd)) {}
-	}
-#endif
 
 	// Start the transceiver binary, if the path is defined.
 	// If the path is not defined, the transceiver must be started by some other process.

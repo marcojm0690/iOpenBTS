@@ -33,63 +33,43 @@ AC_CONFIG_HEADERS([config.h])
 AC_CONFIG_MACRO_DIR([config])
 AC_CONFIG_SRCDIR([apps/OpenBTS.cpp]) # was AC_CONFIG_SRCDIR([config/Makefile.am])
 
-dnl libcoredumper walks /proc/self/maps and only exists on Linux.
+dnl This tree targets macOS only.
 case "$host_os" in
-  linux*) COREDUMPER_LIBS="-lcoredumper" ;;
-  *)      COREDUMPER_LIBS="" ;;
+  darwin*) ;;
+  *) AC_MSG_ERROR([this tree supports macOS only (host is $host_os); upstream PentHertz/OpenBTS builds on Linux]) ;;
 esac
-AC_SUBST([COREDUMPER_LIBS])
 
-dnl Install layout. On Linux the historical absolute FHS locations are kept
-dnl (/OpenBTS, /etc/OpenBTS, /var/run, ...). On macOS none of them is a good
-dnl default: / is read-only (SIP) and /etc/init, rsyslog and logrotate do not
-dnl exist, so everything lives under the prefix, which defaults to /opt/openbts.
-dnl Each directory can be overridden; they reach the C++ sources as
-dnl -DOPENBTS_*_DIR (see CommonLibs/OpenBTSPaths.h and Makefile.common).
-openbts_darwin=no
-case "$host_os" in
-  darwin*) openbts_darwin=yes; ac_default_prefix=/opt/openbts ;;
-esac
-AM_CONDITIONAL([DARWIN], [test "x$openbts_darwin" = "xyes"])
+dnl Install layout. / is read-only on macOS (SIP), so everything lives under the prefix,
+dnl which defaults to /opt/openbts. Each directory can be overridden; they reach the C++
+dnl sources as -DOPENBTS_*_DIR (see CommonLibs/OpenBTSPaths.h and Makefile.common).
+ac_default_prefix=/opt/openbts
 
 AC_ARG_WITH([openbts-root],
-    [AS_HELP_STRING([--with-openbts-root=DIR], [where the OpenBTS binaries are installed (default: /OpenBTS, macOS: PREFIX/OpenBTS)])],
+    [AS_HELP_STRING([--with-openbts-root=DIR], [where the OpenBTS binaries are installed (default: PREFIX/OpenBTS)])],
     [OPENBTS_ROOT_DIR="$withval"], [OPENBTS_ROOT_DIR=""])
 AC_ARG_WITH([config-dir],
-    [AS_HELP_STRING([--with-config-dir=DIR], [where the configuration databases live (default: /etc/OpenBTS, macOS: PREFIX/etc/OpenBTS)])],
+    [AS_HELP_STRING([--with-config-dir=DIR], [where the configuration databases live (default: PREFIX/etc/OpenBTS)])],
     [OPENBTS_CONFIG_DIR="$withval"], [OPENBTS_CONFIG_DIR=""])
 AC_ARG_WITH([run-dir],
-    [AS_HELP_STRING([--with-run-dir=DIR], [where the real-time reporting databases live (default: /var/run, macOS: PREFIX/var/run/openbts)])],
+    [AS_HELP_STRING([--with-run-dir=DIR], [where the real-time reporting databases live (default: PREFIX/var/run/openbts)])],
     [OPENBTS_RUN_DIR="$withval"], [OPENBTS_RUN_DIR=""])
 AC_ARG_WITH([log-dir],
-    [AS_HELP_STRING([--with-log-dir=DIR], [where the statistics database and logs live (default: /var/log, macOS: PREFIX/var/log)])],
+    [AS_HELP_STRING([--with-log-dir=DIR], [where the statistics database and logs live (default: PREFIX/var/log)])],
     [OPENBTS_LOG_DIR="$withval"], [OPENBTS_LOG_DIR=""])
-AC_ARG_WITH([subscriber-db],
-    [AS_HELP_STRING([--with-subscriber-db=FILE], [subscriber registry database (default: /var/lib/asterisk/sqlite3dir/sqlite3.db, macOS: PREFIX/var/lib/OpenBTS/sqlite3.db)])],
-    [OPENBTS_SUBSCRIBER_DB="$withval"], [OPENBTS_SUBSCRIBER_DB=""])
 AC_ARG_WITH([lib-dir],
-    [AS_HELP_STRING([--with-lib-dir=DIR], [where persistent state such as the smqueue CDR lives (default: /var/lib/OpenBTS, macOS: PREFIX/var/lib/OpenBTS)])],
+    [AS_HELP_STRING([--with-lib-dir=DIR], [where persistent state such as the smqueue CDR lives (default: PREFIX/var/lib/OpenBTS)])],
     [OPENBTS_LIB_DIR="$withval"], [OPENBTS_LIB_DIR=""])
+AC_ARG_WITH([subscriber-db],
+    [AS_HELP_STRING([--with-subscriber-db=FILE], [subscriber registry database (default: PREFIX/var/lib/OpenBTS/sqlite3.db)])],
+    [OPENBTS_SUBSCRIBER_DB="$withval"], [OPENBTS_SUBSCRIBER_DB=""])
 
-case "$host_os" in
-  darwin*)
-    if test "x$prefix" = "xNONE"; then openbts_pfx="$ac_default_prefix"; else openbts_pfx="$prefix"; fi
-    : ${OPENBTS_ROOT_DIR:="$openbts_pfx/OpenBTS"}
-    : ${OPENBTS_CONFIG_DIR:="$openbts_pfx/etc/OpenBTS"}
-    : ${OPENBTS_RUN_DIR:="$openbts_pfx/var/run/openbts"}
-    : ${OPENBTS_LOG_DIR:="$openbts_pfx/var/log"}
-    : ${OPENBTS_LIB_DIR:="$openbts_pfx/var/lib/OpenBTS"}
-    : ${OPENBTS_SUBSCRIBER_DB:="$OPENBTS_LIB_DIR/sqlite3.db"}
-    ;;
-  *)
-    : ${OPENBTS_ROOT_DIR:=/OpenBTS}
-    : ${OPENBTS_CONFIG_DIR:=/etc/OpenBTS}
-    : ${OPENBTS_RUN_DIR:=/var/run}
-    : ${OPENBTS_LOG_DIR:=/var/log}
-    : ${OPENBTS_LIB_DIR:=/var/lib/OpenBTS}
-    : ${OPENBTS_SUBSCRIBER_DB:=/var/lib/asterisk/sqlite3dir/sqlite3.db}
-    ;;
-esac
+if test "x$prefix" = "xNONE"; then openbts_pfx="$ac_default_prefix"; else openbts_pfx="$prefix"; fi
+: ${OPENBTS_ROOT_DIR:="$openbts_pfx/OpenBTS"}
+: ${OPENBTS_CONFIG_DIR:="$openbts_pfx/etc/OpenBTS"}
+: ${OPENBTS_RUN_DIR:="$openbts_pfx/var/run/openbts"}
+: ${OPENBTS_LOG_DIR:="$openbts_pfx/var/log"}
+: ${OPENBTS_LIB_DIR:="$openbts_pfx/var/lib/OpenBTS"}
+: ${OPENBTS_SUBSCRIBER_DB:="$OPENBTS_LIB_DIR/sqlite3.db"}
 AC_SUBST([OPENBTS_ROOT_DIR])
 AC_SUBST([OPENBTS_CONFIG_DIR])
 AC_SUBST([OPENBTS_RUN_DIR])

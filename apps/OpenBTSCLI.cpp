@@ -335,15 +335,15 @@ int main(int argc, char *argv[])
                         printf("closing remote console\n");
                         break;
                     }
-                            // shutdown via upstart
+                            // shutdown via launchd
                     if (strcmp(cmd,"shutdown")==0) {
                         printf("terminating openbts\n");
                         if (getuid() == 0)
-                            system("stop openbts");
+                            system("launchctl bootout system/org.openbts.openbts");
                         else
                         {
                             printf("If prompted, enter the password you use for sudo\n");
-                            system("sudo stop openbts");
+                            system("sudo launchctl bootout system/org.openbts.openbts");
                         }
                         break;
                     }

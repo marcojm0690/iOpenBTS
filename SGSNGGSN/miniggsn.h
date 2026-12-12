@@ -68,7 +68,6 @@ extern int tun_fd;
 bool ip_addr_crack(const char *address,uint32_t *paddr, uint32_t *pmask);
 char *ip_ntoa(int32_t ip, char *buf);
 char *ip_sockaddr2a(void * /*struct sockaddr * */ sap,char *buf);
-int ip_add_addr(char *ifname, int32_t ipaddr, int maskbits);
 const char *ip_proto_name(int ipproto);
 unsigned int ip_checksum(void *ptr, unsigned len, void *dummyhdr);
 void ip_hdr_dump(unsigned char *packet, const char *msg);
