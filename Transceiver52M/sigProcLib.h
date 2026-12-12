@@ -45,42 +45,42 @@ enum signalError {
 };
 
 /** the core data structure of the Transceiver */
-class signalVector: public Vector<complex> 
+class signalVector: public Vector<::complex> 
 {
 
  private:
   
   Symmetry symmetry;   ///< the symmetry of the vector
-  bool realOnly;       ///< true if vector is real-valued, not complex-valued
+  bool realOnly;       ///< true if vector is real-valued, not ::complex-valued
   bool aligned;
  
  public:
   
   /** Constructors */
   signalVector(int dSize=0, Symmetry wSymmetry = NONE):
-    Vector<complex>(dSize),
+    Vector<::complex>(dSize),
     realOnly(false), aligned(false)
     { 
       symmetry = wSymmetry; 
     };
     
-  signalVector(complex* wData, size_t start, 
+  signalVector(::complex* wData, size_t start, 
 	       size_t span, Symmetry wSymmetry = NONE):
-    Vector<complex>(NULL,wData+start,wData+start+span),
+    Vector<::complex>(NULL,wData+start,wData+start+span),
     realOnly(false), aligned(false)
     { 
       symmetry = wSymmetry; 
     };
       
   signalVector(const signalVector &vec1, const signalVector &vec2):
-    Vector<complex>(vec1,vec2),
+    Vector<::complex>(vec1,vec2),
     realOnly(false), aligned(false)
     { 
       symmetry = vec1.symmetry; 
     };
 	
   signalVector(const signalVector &wVector):
-    Vector<complex>(wVector.size()),
+    Vector<::complex>(wVector.size()),
     realOnly(false), aligned(false)
     {
       wVector.copyTo(*this); 
@@ -88,7 +88,7 @@ class signalVector: public Vector<complex>
     };
 
   signalVector(size_t size, size_t start):
-    Vector<complex>(size + start),
+    Vector<::complex>(size + start),
     realOnly(false), aligned(false)
     {
       mStart = mData + start;
@@ -96,13 +96,13 @@ class signalVector: public Vector<complex>
     };
 
   signalVector(const signalVector &wVector, size_t start, size_t tail = 0):
-    Vector<complex>(start + wVector.size() + tail),
+    Vector<::complex>(start + wVector.size() + tail),
     realOnly(false), aligned(false)
     {
       mStart = mData + start;
       wVector.copyTo(*this);
-      memset(mData, 0, start * sizeof(complex));
-      memset(mStart + wVector.size(), 0, tail * sizeof(complex));
+      memset(mData, 0, start * sizeof(::complex));
+      memset(mStart + wVector.size(), 0, tail * sizeof(::complex));
       symmetry = NONE;
     };
 
@@ -207,7 +207,7 @@ bool multVector(signalVector &x,
 /** Generate a vector of gaussian noise */
 signalVector *gaussianNoise(int length,
                             float variance = 1.0,
-                            complex mean = complex(0.0));
+                            ::complex mean = ::complex(0.0));
 
 /**
 	Given a non-integer index, interpolate a sample.
@@ -215,7 +215,7 @@ signalVector *gaussianNoise(int length,
 	@param ix The index.
 	@return The interpolated signal value.
 */
-complex interpolatePoint(const signalVector &inSig,
+::complex interpolatePoint(const signalVector &inSig,
 			 float ix);
 
 /**
@@ -225,7 +225,7 @@ complex interpolatePoint(const signalVector &inSig,
 	@param avgPower Power to value to receive mean power.
 	@return Peak value.
 */
-complex peakDetect(const signalVector &rxBurst,
+::complex peakDetect(const signalVector &rxBurst,
 		   float *peakIndex,
 		   float *avgPwr);
 
@@ -235,7 +235,7 @@ complex peakDetect(const signalVector &rxBurst,
         @param scale The scalar.
 */
 void scaleVector(signalVector &x,
-		 complex scale);
+		 ::complex scale);
 
 /**      
         Add a constant offset to a vecotr.
@@ -243,7 +243,7 @@ void scaleVector(signalVector &x,
         @param offset The offset.
 */
 void offsetVector(signalVector &x,
-		  complex offset);
+		  ::complex offset);
 
 /**
         Generate a modulated GSM midamble, stored within the library.
@@ -286,7 +286,7 @@ bool energyDetect(signalVector &rxBurst,
 int detectRACHBurst(signalVector &rxBurst,
                     float detectThreshold,
                     int sps,
-                    complex *amplitude,
+                    ::complex *amplitude,
                     float* TOA);
 
 /**
@@ -307,7 +307,7 @@ int analyzeTrafficBurst(signalVector &rxBurst,
 			unsigned TSC,
 			float detectThreshold,
 			int sps,
-			complex *amplitude,
+			::complex *amplitude,
 			float *TOA,
                         unsigned maxTOA,
                         bool requestChannel = false,
@@ -333,7 +333,7 @@ signalVector *decimateVector(signalVector &wVector,
         @return The demodulated bit sequence.
 */
 SoftVector *demodulateBurst(signalVector &rxBurst, int sps,
-                            complex channel, float TOA);
+                            ::complex channel, float TOA);
 
 /**
 	Design the necessary filters for a decision-feedback equalizer.

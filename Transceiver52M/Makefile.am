@@ -55,6 +55,7 @@ COMMON_SOURCES = \
 	sigProcLib.cpp \
 	Transceiver.cpp \
 	DummyLoad.cpp \
+	FileSinkDevice.cpp \
 	convolve.c \
 	convert.c
 
@@ -76,6 +77,7 @@ noinst_HEADERS = \
 	Transceiver.h \
 	USRPDevice.h \
 	DummyLoad.h \
+	FileSinkDevice.h \
 	Resampler.h \
 	convolve.h \
 	convert.h

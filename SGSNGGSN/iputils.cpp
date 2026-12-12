@@ -31,8 +31,65 @@
 #include <netinet/tcp.h>		// pat added for tcphdr
 #include <netinet/udp.h>		// pat added for udphdr
 
+#if defined(__APPLE__)
+#include <netinet/in_systm.h>
+#ifndef iphdr
+struct iphdr {
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	unsigned int ihl:4;
+	unsigned int version:4;
+#else
+	unsigned int version:4;
+	unsigned int ihl:4;
+#endif
+	u_int8_t tos;
+	u_int16_t tot_len;
+	u_int16_t id;
+	u_int16_t frag_off;
+	u_int8_t ttl;
+	u_int8_t protocol;
+	u_int16_t check;
+	u_int32_t saddr;
+	u_int32_t daddr;
+};
+#endif
+#ifndef tcphdr
+#define tcphdr tcphdr_linuxcompat
+struct tcphdr_linuxcompat {
+	u_int16_t source;
+	u_int16_t dest;
+	u_int32_t seq;
+	u_int32_t ack_seq;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	u_int16_t res1:4, doff:4, fin:1, syn:1, rst:1, psh:1, ack:1, urg:1, ece:1, cwr:1;
+#else
+	u_int16_t doff:4, res1:4, cwr:1, ece:1, urg:1, ack:1, psh:1, rst:1, syn:1, fin:1;
+#endif
+	u_int16_t window;
+	u_int16_t check;
+	u_int16_t urg_ptr;
+};
+#endif
+#ifndef udphdr
+#define udphdr udphdr_linuxcompat
+struct udphdr_linuxcompat {
+	u_int16_t source;
+	u_int16_t dest;
+	u_int16_t len;
+	u_int16_t check;
+};
+#endif
+#endif
+
+#if defined(__linux__)
 #include <linux/if.h>			// pat added.
 #include <linux/if_tun.h>			// pat added.
+#else
+#include <net/if.h>
+#if defined(__APPLE__)
+#include <sys/sockio.h>
+#endif
+#endif
 #include <sys/ioctl.h>			// pat added.	This defines NCC, which is bad, because used in GSMConfig.h
 #undef NCC	// Just in case you want to include GSM files later.
 #include <assert.h>				// pat added
@@ -40,7 +97,7 @@
 #include <sys/time.h>				// pat added.
 #include <time.h>				// pat added.
 #include <sys/types.h>
-#include <wait.h>
+#include <sys/wait.h>
 #include <ctype.h>
 #include "miniggsn.h"
 #include <Globals.h>		// for gConfig
@@ -286,6 +343,11 @@ EXPORT int runcmd(const char *path, ...)
 // The addrstr is the tunnel address and must include the mask, eg: "192.168.2.0/24"
 EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr, int maskbits)
 {
+#if !defined(__linux__)
+	(void)tname; (void)addrstr;
+	MGERROR("ip_tun_open: tun devices not supported on this platform\n");
+	return -1;
+#else
 	struct ifreq ifr;
 	int fd;
 	const char *clonedev = "/dev/net/tun";
@@ -325,32 +387,8 @@ EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr
 	// Establishing a "forwarding route" causes linux proxy-arp to automagically add an ARP
 	// for mstun, even though it has the "NOARP" option set.  What a mess.
 
-	// Now we can set the interface addr using ip command.
-	//ip_add_addr(tname,ipaddr,maskbits);
-	// The addrstr must include the correct maskbits, like /24, or it just doesnt work.
-	// If you call any of these, the output is no longer routed unless
-	// you called TUNSETPERSIST first.
-	//runcmd("/sbin/ifconfig","ifconfig",tname,"arp",NULL);
-	//runcmd("/sbin/ip","ip","addr","add",addrstr,"dev",tname,NULL);
-	//runcmd("/sbin/iptables","iptables","-A","FORWARD","-i",tname,"-j","ACCEPT", NULL);
-
-
-	// todo #include <linux/sockios.h>
-	// SIOCADDRT struct ifreq*	/* add routing table entry	*/
-	// SIOCGIFADDR get interface address.
-	// SIOCADDRT add interface address.
-	// SIOCSIFADDR, SIOCSIFNETMASK 
-	/*
-	if (set_ip_using(buf, SIOCSIFADDR, ip) == -1) {
-		MGERROR("ioctl SIOCSIFADDR failed\n"); return 2;
-	}
-	if (set_ip_using(buf, SIOCSIFNETMASK , mask) == -1) {
-		MGERROR("ioctl SIOCSIFNETMASK failed\n"); return 2;
-	}
-	*/
-	// We wont set a broadcast address using SIOCSIFBRDADDR
-
 	return fd;
+#endif
 }
 
 static int setprocoption(const char *procfn)

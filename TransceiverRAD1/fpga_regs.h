@@ -166,7 +166,7 @@
 // If Z == 1, all DDC Q inputs are set to zero
 // If Z == 0, DDC Q inputs are specified by the two bit fields Q3, Q2, Q1 & Q0
 //
-// NCH specifies the number of complex channels that are sent across
+// NCH specifies the number of ::complex channels that are sent across
 // the USB.  The legal values are 1, 2 or 4, corresponding to 2, 4 or
 // 8 16-bit values.
 
@@ -181,11 +181,11 @@
 // |                       | DAC3  | DAC2  | DAC1  |  DAC0 |0| NCH |
 // +-----------------------------------------------+-------+-+-----+
 //
-// NCH specifies the number of complex channels that are sent across
+// NCH specifies the number of ::complex channels that are sent across
 // the USB.  The legal values are 1 or 2, corresponding to 2 or 4
 // 16-bit values.
 //
-// There are two interpolators with complex inputs and outputs.
+// There are two interpolators with ::complex inputs and outputs.
 // There are four DACs.  (We use the DUC in each AD9862.)
 //
 // Each 4-bit DACx field specifies the source for the DAC and

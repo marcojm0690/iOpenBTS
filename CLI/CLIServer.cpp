@@ -110,7 +110,7 @@ void Parser::cliServer()
 		}
 		int optval = 1;
 		setsockopt(netSockFd, SOL_SOCKET,SO_REUSEADDR, &optval, sizeof(optval));
-		if (bind(netSockFd, (struct sockaddr *) &servAddr, sizeof(struct sockaddr_in))) {
+		if (::bind(netSockFd, (struct sockaddr *) &servAddr, sizeof(struct sockaddr_in))) {
 			perror("binding name to network socket");
 			LOG(ALERT) << "cannot bind socket for CLI at " << (netTcp ? "tcp:" : "udp:" ) << netPort;
 			gReports.incr("OpenBTS.Exit.CLI.Socket");

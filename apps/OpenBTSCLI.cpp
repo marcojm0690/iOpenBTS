@@ -254,7 +254,7 @@ int main(int argc, char *argv[])
 		sockAddrBuf.sin_family = AF_INET;
 		sockAddrBuf.sin_addr.s_addr = INADDR_ANY;
 		sockAddrBuf.sin_port = htons(13011);
-		if (bind(sock, (struct sockaddr *) &sockAddrBuf, sizeof(struct sockaddr_in))) {	// Bind the socket to our assigned port.
+		if (::bind(sock, (struct sockaddr *) &sockAddrBuf, sizeof(struct sockaddr_in))) {	// Bind the socket to our assigned port.
 			printf("bind call failed: %s",strerror(errno));
 			exit(2);
 		}

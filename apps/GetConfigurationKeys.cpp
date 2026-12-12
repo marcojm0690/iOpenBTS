@@ -3089,6 +3089,17 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
+	{ ConfigurationKey tmp("TRX.DeviceArgs","",
+		"",
+		ConfigurationKey::CUSTOMERWARN,
+		ConfigurationKey::STRING,
+		"",
+		true,
+		"UHD device address arguments passed to the transceiver, e.g. type=b200 or type=b200,serial=... ."
+	);
+	map[tmp.getName()] = tmp;
+	}
+
 	{ ConfigurationKey tmp("TRX.Timeout.Clock","10",
 		"seconds",
 		ConfigurationKey::DEVELOPER,

@@ -20,7 +20,11 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#if defined(__APPLE__)
+#include <stdlib.h>
+#else
 #include <malloc.h>
+#endif
 #include <iostream>
 
 #include "Resampler.h"
@@ -66,8 +70,14 @@ bool Resampler::initFilters(float bw)
 	}
 
 	for (size_t i = 0; i < p; i++) {
+#if defined(__APPLE__)
+		void *ptr = NULL;
+		if (posix_memalign(&ptr, 16, filt_len * 2 * sizeof(float)) != 0) ptr = NULL;
+		partitions[i] = (float *)ptr;
+#else
 		partitions[i] = (float *)
 				memalign(16, filt_len * 2 * sizeof(float));
+#endif
 	}
 
 	/* 

@@ -17,7 +17,15 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#if defined(__APPLE__)
+#include <stdlib.h>
+#else
+#if defined(__APPLE__)
+#include <stdlib.h>
+#else
 #include <malloc.h>
+#endif
+#endif
 #include <string.h>
 #include <stdio.h>
 
@@ -707,7 +715,13 @@ int base_convolve_complex(float *x, int x_len,
 void *convolve_h_alloc(int len)
 {
 #ifdef HAVE_SSE3
+	#if defined(__APPLE__)
+	void *ptr = NULL;
+	if (posix_memalign(&ptr, 16, len * 2 * sizeof(float)) != 0) return NULL;
+	return (float *)ptr;
+#else
 	return memalign(16, len * 2 * sizeof(float));
+#endif
 #else
 	return malloc(len * 2 * sizeof(float));
 #endif

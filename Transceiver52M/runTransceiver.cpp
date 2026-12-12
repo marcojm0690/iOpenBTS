@@ -28,6 +28,7 @@
 #include "Transceiver.h"
 #include "radioDevice.h"
 #include "DummyLoad.h"
+#include "FileSinkDevice.h"
 
 #include <time.h>
 #include <signal.h>
@@ -109,6 +110,32 @@ int testConfig(const char *filename)
   return 0; 
 }
 
+// The cell's configured identity, as a JSON object, for the file sink's sidecar.
+static std::string fileSinkIdentity()
+{
+  static const char *keys[][2] = {
+    {"mcc", "GSM.Identity.MCC"}, {"mnc", "GSM.Identity.MNC"},
+    {"lac", "GSM.Identity.LAC"}, {"ci", "GSM.Identity.CI"},
+    {"bsic_ncc", "GSM.Identity.BSIC.NCC"}, {"bsic_bcc", "GSM.Identity.BSIC.BCC"},
+    {"arfcn_c0", "GSM.Radio.C0"}, {"band", "GSM.Radio.Band"},
+  };
+  std::string out = "{";
+  bool first = true;
+  for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+    if (!gConfig.defines(keys[i][1]))
+      continue;
+    std::string v = gConfig.getStr(keys[i][1]);
+    std::string q;
+    for (unsigned k = 0; k < v.size(); k++)
+      if (v[k] != '"' && v[k] != '\\' && (unsigned char) v[k] >= 0x20)
+        q += v[k];
+    out += (first ? "" : ", ");
+    out += std::string("\"") + keys[i][0] + "\": \"" + q + "\"";
+    first = false;
+  }
+  return out + "}";
+}
+
 int main(int argc, char *argv[])
 {
   int trxPort, radioType, fail = 0;
@@ -171,7 +198,19 @@ int main(int argc, char *argv[])
 
   srandom(time(NULL));
 
-  usrp = RadioDevice::make(SPS);
+  // OPENBTS_FILESINK=<prefix>: write the downlink to <prefix>.cf32 instead of a radio.
+  // Nothing is transmitted (a bench cell with no RF), and the sidecar <prefix>.json
+  // records the cell's configured identity as ground truth for receive-side analysis.
+  if (getenv("OPENBTS_FILESINK") && *getenv("OPENBTS_FILESINK")) {
+    double sinkSeconds = 30.0;
+    if (getenv("OPENBTS_FILESINK_SECONDS"))
+      sinkSeconds = atof(getenv("OPENBTS_FILESINK_SECONDS"));
+    usrp = new FileSinkDevice(SPS, getenv("OPENBTS_FILESINK"), sinkSeconds, fileSinkIdentity());
+    std::cout << "File sink: no radio, nothing transmitted; downlink to "
+              << getenv("OPENBTS_FILESINK") << ".cf32" << std::endl;
+  } else {
+    usrp = RadioDevice::make(SPS);
+  }
   radioType = usrp->open(deviceArgs, refType);
   if (radioType < 0) {
     LOG(ALERT) << "Transceiver exiting..." << std::endl;

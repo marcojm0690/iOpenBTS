@@ -715,8 +715,22 @@ static void periodicServiceLoop(MySipInterface *si)
 MySipInterface gSipInterface;	// Here it is.
 
 // Pat added to hook messages from the ORTP library.  See ortp_set_log_handler in ortp.c.
+// oRTP 0.22+ routes logging through bctoolbox, whose BctbxLogFunc takes a
+// "domain" argument before the level.  The old three-argument callback must not
+// be cast to that type: oRTP would pass the level where we expect the format
+// string, and vsnprintf would segfault on the first library warning.
+#if defined(__has_include)
+#  if __has_include(<bctoolbox/logging.h>)
+#    define OPENBTS_ORTP_BCTBX_LOGGING 1
+#  endif
+#endif
 extern "C" {
+#ifdef OPENBTS_ORTP_BCTBX_LOGGING
+	static void ortpLogFunc(const char* /*domain unused*/, OrtpLogLevel /*lev unused*/,
+	                        const char *fmt, va_list args)
+#else
 	static void ortpLogFunc(OrtpLogLevel /*lev unused*/, const char *fmt, va_list args)
+#endif
 	{
 		// This floods the system with error messages, so regulate output to the console.
 		static time_t lasttime = 0;	// No more than one message per minute.

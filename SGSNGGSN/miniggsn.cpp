@@ -94,15 +94,72 @@
 #include <netinet/tcp.h>		// pat added for tcphdr
 #include <netinet/udp.h>		// pat added for udphdr
 
+#if defined(__APPLE__)
+#include <netinet/in_systm.h>
+#ifndef iphdr
+struct iphdr {
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	unsigned int ihl:4;
+	unsigned int version:4;
+#else
+	unsigned int version:4;
+	unsigned int ihl:4;
+#endif
+	u_int8_t tos;
+	u_int16_t tot_len;
+	u_int16_t id;
+	u_int16_t frag_off;
+	u_int8_t ttl;
+	u_int8_t protocol;
+	u_int16_t check;
+	u_int32_t saddr;
+	u_int32_t daddr;
+};
+#endif
+#ifndef tcphdr
+#define tcphdr tcphdr_linuxcompat
+struct tcphdr_linuxcompat {
+	u_int16_t source;
+	u_int16_t dest;
+	u_int32_t seq;
+	u_int32_t ack_seq;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	u_int16_t res1:4, doff:4, fin:1, syn:1, rst:1, psh:1, ack:1, urg:1, ece:1, cwr:1;
+#else
+	u_int16_t doff:4, res1:4, cwr:1, ece:1, urg:1, ack:1, psh:1, rst:1, syn:1, fin:1;
+#endif
+	u_int16_t window;
+	u_int16_t check;
+	u_int16_t urg_ptr;
+};
+#endif
+#ifndef udphdr
+#define udphdr udphdr_linuxcompat
+struct udphdr_linuxcompat {
+	u_int16_t source;
+	u_int16_t dest;
+	u_int16_t len;
+	u_int16_t check;
+};
+#endif
+#endif
+
+#if defined(__linux__)
 #include <linux/if.h>			// pat added.
 #include <linux/if_tun.h>			// pat added.
+#else
+#include <net/if.h>
+#if defined(__APPLE__)
+#include <sys/sockio.h>
+#endif
+#endif
 //#include <sys/ioctl.h>			// pat added, then removed because it defines NCC used in GSMConfig.
 #include <assert.h>				// pat added
 #include <stdarg.h>				// pat added
 #include <time.h>				// pat added.
 #include <sys/time.h>
 #include <sys/types.h>
-#include <wait.h>
+#include <sys/wait.h>
 #include "miniggsn.h"
 #undef NCC	// Make sure.  This is defined in ioctl.h, but used as a name in GSMConfig.h.
 #include "Ggsn.h"
