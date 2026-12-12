@@ -102,8 +102,13 @@ static void sethighpri()
 	int policy; struct sched_param sp;
 	pthread_getschedparam(me,&policy,&sp);
 	SGSNLOG("service loop"<<LOGVAR(policy)<<LOGVAR2("priority",sp.sched_priority));
+#if defined(__APPLE__)
+	// macOS does not grant SCHED_FIFO to a plain process; the packet pump only needs low latency.
+	setInteractiveThread();
+#else
 	policy = SCHED_FIFO;	// Gives this thread higher priority.
 	pthread_setschedparam(me,policy,&sp);
+#endif
 }
 
 

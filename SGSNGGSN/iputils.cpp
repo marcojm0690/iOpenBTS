@@ -27,59 +27,8 @@
 #include <arpa/inet.h>
 
 #include <netdb.h>			// pat added for gethostbyname
-#include <netinet/ip.h>		// pat added for IPv4 iphdr
-#include <netinet/tcp.h>		// pat added for tcphdr
-#include <netinet/udp.h>		// pat added for udphdr
 
-#if defined(__APPLE__)
-#include <netinet/in_systm.h>
-#ifndef iphdr
-struct iphdr {
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-	unsigned int ihl:4;
-	unsigned int version:4;
-#else
-	unsigned int version:4;
-	unsigned int ihl:4;
-#endif
-	u_int8_t tos;
-	u_int16_t tot_len;
-	u_int16_t id;
-	u_int16_t frag_off;
-	u_int8_t ttl;
-	u_int8_t protocol;
-	u_int16_t check;
-	u_int32_t saddr;
-	u_int32_t daddr;
-};
-#endif
-#ifndef tcphdr
-#define tcphdr tcphdr_linuxcompat
-struct tcphdr_linuxcompat {
-	u_int16_t source;
-	u_int16_t dest;
-	u_int32_t seq;
-	u_int32_t ack_seq;
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-	u_int16_t res1:4, doff:4, fin:1, syn:1, rst:1, psh:1, ack:1, urg:1, ece:1, cwr:1;
-#else
-	u_int16_t doff:4, res1:4, cwr:1, ece:1, urg:1, ack:1, psh:1, rst:1, syn:1, fin:1;
-#endif
-	u_int16_t window;
-	u_int16_t check;
-	u_int16_t urg_ptr;
-};
-#endif
-#ifndef udphdr
-#define udphdr udphdr_linuxcompat
-struct udphdr_linuxcompat {
-	u_int16_t source;
-	u_int16_t dest;
-	u_int16_t len;
-	u_int16_t check;
-};
-#endif
-#endif
+#include "ipcompat.h"
 
 #if defined(__linux__)
 #include <linux/if.h>			// pat added.
@@ -91,6 +40,14 @@ struct udphdr_linuxcompat {
 #endif
 #endif
 #include <sys/ioctl.h>			// pat added.	This defines NCC, which is bad, because used in GSMConfig.h
+#if defined(__APPLE__)
+#include <sys/uio.h>
+#include <sys/sysctl.h>
+#include <sys/kern_control.h>
+#include <sys/sys_domain.h>
+#include <net/if_utun.h>
+#endif
+#include <ifaddrs.h>
 #undef NCC	// Just in case you want to include GSM files later.
 #include <assert.h>				// pat added
 #include <stdarg.h>				// pat added
@@ -343,7 +300,65 @@ EXPORT int runcmd(const char *path, ...)
 // The addrstr is the tunnel address and must include the mask, eg: "192.168.2.0/24"
 EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr, int maskbits)
 {
-#if !defined(__linux__)
+#if defined(__APPLE__)
+	// macOS has no /dev/net/tun. A utun interface is made by connecting a control
+	// socket to the kernel's utun control; the kernel picks the unit number, so
+	// the configured tunnel name (tname) cannot be honoured. Needs root.
+	// The interface lives as long as this fd does, so unlike Linux there is no
+	// persistent device to attach to or clean up.
+	int fd = socket(PF_SYSTEM,SOCK_DGRAM,SYSPROTO_CONTROL);
+	if (fd < 0) {
+		MGERROR("could not create utun control socket: %s\n",strerror(errno));
+		return -1;
+	}
+	struct ctl_info info;
+	memset(&info,0,sizeof(info));
+	strlcpy(info.ctl_name,UTUN_CONTROL_NAME,sizeof(info.ctl_name));
+	if (ioctl(fd,CTLIOCGINFO,&info) < 0) {
+		MGERROR("could not look up %s: %s\n",UTUN_CONTROL_NAME,strerror(errno));
+		close(fd);
+		return -1;
+	}
+	struct sockaddr_ctl sc;
+	memset(&sc,0,sizeof(sc));
+	sc.sc_len = sizeof(sc);
+	sc.sc_family = AF_SYSTEM;
+	sc.ss_sysaddr = AF_SYS_CONTROL;
+	sc.sc_id = info.ctl_id;
+	sc.sc_unit = 0;		// 0 = let the kernel choose utunN
+	if (connect(fd,(struct sockaddr*)&sc,sizeof(sc)) < 0) {
+		MGERROR("could not create a utun interface (OpenBTS needs to run as root for GPRS): %s\n",strerror(errno));
+		close(fd);
+		return -1;
+	}
+	char ifname[IFNAMSIZ];
+	socklen_t ifnamelen = sizeof(ifname);
+	if (getsockopt(fd,SYSPROTO_CONTROL,UTUN_OPT_IFNAME,ifname,&ifnamelen) < 0) {
+		MGERROR("could not get the utun interface name: %s\n",strerror(errno));
+		close(fd);
+		return -1;
+	}
+	fcntl(fd,F_SETFD,FD_CLOEXEC);	// the ifconfig/route children must not inherit it.
+	MGINFO("GGSN tunnel is %s (configured name %s is not used on this platform)",ifname,tname);
+
+	// A point-to-point utun needs a local and a peer address to come up. The MS
+	// addresses are routed to it below, so these only have to be unused: TEST-NET-1
+	// (RFC 5737), which is never routed (link-local would overlap other interfaces).
+	// (On Linux this is the "proxy arp" magic described below; here there is no ARP.)
+	int status = runcmd("/sbin/ifconfig","ifconfig",ifname,"inet","192.0.2.1","192.0.2.2","up",NULL);
+	if (status != 0) {
+		MGERROR("ifconfig %s failed, status=%d\n",ifname,status);
+		close(fd);
+		return -1;
+	}
+	status = runcmd("/sbin/route","route","-n","add","-net",addrstr,"-interface",ifname,NULL);
+	if (status != 0) {
+		MGERROR("route add %s to %s failed, status=%d\n",addrstr,ifname,status);
+		close(fd);
+		return -1;
+	}
+	return fd;
+#elif !defined(__linux__)
 	(void)tname; (void)addrstr;
 	MGERROR("ip_tun_open: tun devices not supported on this platform\n");
 	return -1;
@@ -391,6 +406,45 @@ EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr
 #endif
 }
 
+// Read one IPv4 packet from the tunnel into buf, returning its length (negative on error).
+// utun, unlike Linux IFF_TUN|IFF_NO_PI, puts a 4 byte address family in front of every
+// packet, so that is stripped here. The kernel also sends IPv6 (neighbor discovery, ...)
+// to any new interface; the GGSN is IPv4 only, so that is dropped.
+EXPORT int ip_tun_read(int fd, void *buf, size_t maxlen)
+{
+#if defined(__APPLE__)
+	for (;;) {
+		uint32_t af;
+		struct iovec iov[2];
+		iov[0].iov_base = &af;	iov[0].iov_len = sizeof(af);
+		iov[1].iov_base = buf;	iov[1].iov_len = maxlen;
+		ssize_t n = readv(fd,iov,2);
+		if (n < 0) { return -1; }
+		if (n < (ssize_t) sizeof(af)) { return 0; }
+		if (af != htonl(AF_INET)) { continue; }
+		return (int) (n - sizeof(af));
+	}
+#else
+	return read(fd,buf,maxlen);
+#endif
+}
+
+// Write one IP packet to the tunnel, returning its length (negative on error).
+EXPORT int ip_tun_write(int fd, const void *buf, size_t len)
+{
+#if defined(__APPLE__)
+	uint32_t af = htonl((len > 0 && (((const unsigned char*)buf)[0] >> 4) == 6) ? AF_INET6 : AF_INET);
+	struct iovec iov[2];
+	iov[0].iov_base = &af;				iov[0].iov_len = sizeof(af);
+	iov[1].iov_base = const_cast<void*>(buf);	iov[1].iov_len = len;
+	ssize_t n = writev(fd,iov,2);
+	if (n < 0) { return -1; }
+	return n >= (ssize_t) sizeof(af) ? (int) (n - sizeof(af)) : 0;
+#else
+	return write(fd,buf,len);
+#endif
+}
+
 static int setprocoption(const char *procfn)
 {
 	int fd;
@@ -404,10 +458,19 @@ static int setprocoption(const char *procfn)
 
 void ip_init()
 {
+#if defined(__APPLE__)
+	// Forward packets between the tunnel and the uplink. There is no equivalent of
+	// ip_nonlocal_bind. Needs root, like everything else about GPRS here.
+	int one = 1;
+	if (sysctlbyname("net.inet.ip.forwarding",NULL,NULL,&one,sizeof(one)) < 0) {
+		MGERROR("could not enable net.inet.ip.forwarding: %s\n",strerror(errno));
+	}
+#else
 	// Enable port forwarding and non-local bind
 	if (setprocoption("/proc/sys/net/ipv4/ip_forward")) /*exit(2)*/ ;
 	// This did not work:
 	if (setprocoption("/proc/sys/net/ipv4/ip_nonlocal_bind")) /*exit(2)*/ ;
+#endif
 }
 
 static int ip_getDnsDefault(uint32_t *dns)
@@ -496,44 +559,24 @@ EXPORT int ip_finddns(uint32_t *dns)
 	return nfnd;
 }
 
-// Return an array of ip addresses, terminated by a -1 address.
+// Return an array of ip addresses (network order), terminated by a -1 address:
+// the IPv4 addresses of the interfaces that are up, except loopback.
 EXPORT uint32_t *ip_findmyaddr()
 {
 	const int maxaddrs = 5;
 	static uint32_t addrs[maxaddrs+1];
 	int n = 0;
-	int fd = runcmd("|/bin/hostname","hostname","-I", NULL);
-	if (fd < 0) {
-		failed:
-		addrs[0] = (unsigned) -1;	// converts to all 1s
-		return addrs;
-	}
-	//printf("ip_findmyaddr fd=%d\n",fd);
-	const int bufsize = 2000;
-	char buf[bufsize];
-	int size = read(fd,buf,bufsize);
-	if (size < 0) { goto failed; }
-	buf[bufsize-1] = 0;
-	if (size < bufsize) { buf[size] = 0; }
-	char *cp = buf;
-	//printf("ip_findmyaddr buf=%s\n",buf);
-	while (n < maxaddrs) {
-		char *ep = strchr(cp,'\n');
-		if (ep) *ep = 0;
-		if (strlen(cp)) {
-			uint32_t addr = inet_addr(cp);
-			//printf("ip_findmyaddr cp=%s = 0x%x\n",cp,addr);
-			if (addr != 0 && addr != (unsigned)-1) {
-				addrs[n++] = inet_addr(cp);
-			}
+	struct ifaddrs *ifap = NULL;
+	if (getifaddrs(&ifap) == 0) {
+		for (struct ifaddrs *ifa = ifap; ifa && n < maxaddrs; ifa = ifa->ifa_next) {
+			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) { continue; }
+			if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) { continue; }
+			uint32_t addr = ((struct sockaddr_in*)ifa->ifa_addr)->sin_addr.s_addr;
+			if (addr != 0 && addr != (unsigned)-1) { addrs[n++] = addr; }
 		}
-		if (!ep) {
-			addrs[n] = (unsigned) -1;	// terminate the list.
-			return addrs;
-		}
-		cp = ep+1;
+		freeifaddrs(ifap);
 	}
-	addrs[maxaddrs] = (unsigned) -1;	// converts to all 1s
+	addrs[n] = (unsigned) -1;	// terminate the list; converts to all 1s
 	return addrs;
 }
 

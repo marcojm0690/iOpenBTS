@@ -74,6 +74,8 @@ unsigned int ip_checksum(void *ptr, unsigned len, void *dummyhdr);
 void ip_hdr_dump(unsigned char *packet, const char *msg);
 int runcmd(const char *path, ...);
 int ip_tun_open(const char *tname, const char *addrstr);
+int ip_tun_read(int fd, void *buf, size_t maxlen);		// one IPv4 packet; hides the utun header on macOS
+int ip_tun_write(int fd, const void *buf, size_t len);
 void ip_init();
 int ip_finddns(uint32_t*);
 uint32_t *ip_findmyaddr();

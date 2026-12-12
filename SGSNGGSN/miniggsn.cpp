@@ -90,59 +90,8 @@
 #include <poll.h>
 
 #include <netdb.h>			// pat added for gethostbyname
-#include <netinet/ip.h>		// pat added for IPv4 iphdr
-#include <netinet/tcp.h>		// pat added for tcphdr
-#include <netinet/udp.h>		// pat added for udphdr
 
-#if defined(__APPLE__)
-#include <netinet/in_systm.h>
-#ifndef iphdr
-struct iphdr {
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-	unsigned int ihl:4;
-	unsigned int version:4;
-#else
-	unsigned int version:4;
-	unsigned int ihl:4;
-#endif
-	u_int8_t tos;
-	u_int16_t tot_len;
-	u_int16_t id;
-	u_int16_t frag_off;
-	u_int8_t ttl;
-	u_int8_t protocol;
-	u_int16_t check;
-	u_int32_t saddr;
-	u_int32_t daddr;
-};
-#endif
-#ifndef tcphdr
-#define tcphdr tcphdr_linuxcompat
-struct tcphdr_linuxcompat {
-	u_int16_t source;
-	u_int16_t dest;
-	u_int32_t seq;
-	u_int32_t ack_seq;
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-	u_int16_t res1:4, doff:4, fin:1, syn:1, rst:1, psh:1, ack:1, urg:1, ece:1, cwr:1;
-#else
-	u_int16_t doff:4, res1:4, cwr:1, ece:1, urg:1, ack:1, psh:1, rst:1, syn:1, fin:1;
-#endif
-	u_int16_t window;
-	u_int16_t check;
-	u_int16_t urg_ptr;
-};
-#endif
-#ifndef udphdr
-#define udphdr udphdr_linuxcompat
-struct udphdr_linuxcompat {
-	u_int16_t source;
-	u_int16_t dest;
-	u_int16_t len;
-	u_int16_t check;
-};
-#endif
-#endif
+#include "ipcompat.h"
 
 #if defined(__linux__)
 #include <linux/if.h>			// pat added.
@@ -362,7 +311,7 @@ unsigned char *miniggsn_rcv_npdu(int *plen, uint32_t *dstaddr)
 	}
 
 	// We can just read from the tunnel.
-	int ret = read(tun_fd,recvbuf,ggConfig.mgMaxPduSize);
+	int ret = ip_tun_read(tun_fd,recvbuf,ggConfig.mgMaxPduSize);
 	if (ret < 0) {
 		MGERROR("ggsn: error: reading from tunnel: %s", strerror(errno));
 		//*error = ret;
@@ -523,7 +472,7 @@ int miniggsn_snd_npdu_by_mgc(mg_con_t *mgp,unsigned char *npdu, unsigned len)
 
 	// Just write to the MS-side tunnel device.
 
-	int result = write(tun_fd,npdu,len);
+	int result = ip_tun_write(tun_fd,npdu,len);
 	if (result != (int) len) {
 		MGERROR("ggsn: error: write(tun_fd,%d) result=%d %s",len,result,strerror(errno));
 	}
@@ -594,7 +543,8 @@ bool miniggsn_init()
 	// All three can be derived from the ipRoute, if specfied.
 	// But conceivably the user might want to start their base ip address elsewhere.
 
-	const char *ip_base_str = gConfig.getStr(SQL_IP_BASE).c_str();
+	const string ip_base_save = gConfig.getStr(SQL_IP_BASE);	// (the pointer must outlive the statement)
+	const char *ip_base_str = ip_base_save.c_str();
 	uint32_t mgIpBasenl = inet_addr(ip_base_str);
 	if (mgIpBasenl == INADDR_NONE) {
 		MGERROR("miniggsn: %s address invalid:%s",SQL_IP_BASE,ip_base_str);
@@ -697,7 +647,8 @@ bool miniggsn_init()
 	uint32_t dns[2];	// We dont use the result, we just want to print out the DNS servers now.
 	ip_finddns(dns);	// The dns servers are polled again later.
 
-	const char *tun_if_name = gConfig.getStr(SQL_TUN_IF_NAME).c_str();
+	const string tun_if_name_save = gConfig.getStr(SQL_TUN_IF_NAME);
+	const char *tun_if_name = tun_if_name_save.c_str();
 
 	if (tun_fd == -1) {
 		ip_init();
