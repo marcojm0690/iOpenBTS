@@ -174,7 +174,11 @@ Tested with a USRP B210 (USB 3, UHD 4.11, into a dummy load, no root, scratch pr
   The process fails fast (status 6 or 255); OpenBTS exits and launchd's `KeepAlive` is the recovery.
   A stale pid file used to block that restart (the pid file was only removed by `atexit`); a pid file
   whose process is gone is now treated as stale, and the transceiver-exit path removes it.
-  Treat the 1-hour clean run as "quiet host" behaviour and the failures as "busy host + USB errors".
+  4. On a quieter host (load ~8, swap 7.9 of 9 GB, nothing but Wireshark running) the same build lasted
+     **108 min**: five receive restarts and one transmit re-alignment were absorbed, then the same
+     `LIBUSB_ERROR_OTHER` inside UHD's stream restart ended in `std::terminate`. So host load shortens
+     the time to failure but does not explain it; suspect the link (clone board, cable, port, hub).
+  Treat the 1-hour clean run as "quiet host" behaviour; no run has passed 2 h.
   For a real cell, use a dedicated Mac, a direct USB 3 port and a short good cable, and rely on launchd.
 
 **launchd, tested without root.** `gmake install DESTDIR=<scratch>` stages the whole tree and the plists
