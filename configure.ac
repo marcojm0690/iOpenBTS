@@ -79,6 +79,18 @@ AC_SUBST([OPENBTS_SUBSCRIBER_DB])
 
 dnl Checks for programs.
 : ${CXXFLAGS=""} ## remove auto setting of CXXFLAGS = -g -O2
+
+dnl Debug builds with AddressSanitizer and UBSan: ./configure --with-uhd --with-sanitizers
+AC_ARG_WITH([sanitizers], [
+    AS_HELP_STRING([--with-sanitizers],
+        [build with AddressSanitizer and UndefinedBehaviorSanitizer (slow; for finding memory bugs)])
+])
+AS_IF([test "x$with_sanitizers" = "xyes"], [
+    SANITIZE_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+    CFLAGS="$CFLAGS $SANITIZE_FLAGS"
+    CXXFLAGS="$CXXFLAGS $SANITIZE_FLAGS"
+    LDFLAGS="$LDFLAGS $SANITIZE_FLAGS"
+])
 AC_PROG_CXX 
 AC_PROG_AWK
 AC_PROG_CC

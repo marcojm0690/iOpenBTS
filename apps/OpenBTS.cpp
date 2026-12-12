@@ -796,6 +796,7 @@ int main(int argc, char *argv[])
 	gBTS.gsmStart();
 
 
+	startMemoryWiring("OpenBTS");
 	LOG(INFO) << "system ready";
 
 	gNodeManager.setAppLogicHandler(&nmHandler);
