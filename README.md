@@ -1,73 +1,54 @@
-Welcome to the OpenBTS  source code reloaded for 2024-2025 supporting new UHD drivers and Ubuntu 22.04 & 24.04 LTS to be compiled against C++11 and C++17.
+# iOpenBTS
 
-# What is this project?
+OpenBTS for macOS (Apple Silicon and Intel): a GSM+GPRS Radio Access Network Node on Software-Defined Radio.
+This is a macOS-only tree of [PentHertz/OpenBTS](https://github.com/PentHertz/OpenBTS): the Linux packaging and
+code paths are removed. The Linux version lives upstream.
 
-This projects provides a GSM+GPRS Radio Access Network Node with Software-Defined Radio.
+See [PORTING.md](PORTING.md) for the layout, what changed, and what has and has not been tested.
 
 # Supported hardware
 
-* USRPs:
-	* USRP v1 (with 52 MHz clock -> but can be patched for default 64 MHz) 
-	* USRP2
-	* USRP B200/B210 and B205mini-*
-	* USRP N210
-	* USRP X3*0
-	* USRP N210
-* UmTRX
-* LimeSDR with OsmoTRX transceiver by now
-* ANTSDR E200: Warning! Super experimental as we don't own the hardware yet (send your captures centered on the used ARFCN for debug)
+Through UHD (Homebrew's `uhd`):
+
+* USRP B200/B210 and B205mini-* (the most-used path)
+* USRP N210, X3*0, USRP2, UmTRX
+* USRP v1 (52 MHz clock; can be patched for 64 MHz) and LimeSDR with OsmoTRX are inherited from upstream and untested here
+* ANTSDR E200: super experimental
+
+No radio is needed to try it: `OPENBTS_FILESINK=/tmp/cell ./OpenBTS` writes the downlink to `/tmp/cell.cf32`
+(and the cell identity to `/tmp/cell.json`) and transmits nothing.
 
 # Quick usage
 
-## Setup
-
-Clone the repository and use the pre-installation script `preinstall.sh` to clone all other projects, submodules and install dependencies:
+You need Homebrew and the Xcode command line tools.
 
 ```
-$ git clone https://github.com/PentHertz/OpenBTS.git
-$ cd OpenBTS
-$ # Optionally, checkout 5.1.0 branch which is the stable one with `git checkout 5.1.0`
-$ ./preinstall.sh # note that for now libcoredumper will show some failures but we quickly bypass them forcing the compilation
+$ git clone --recurse-submodules https://github.com/marcojm0690/iOpenBTS.git
+$ cd iOpenBTS
+$ ./preinstall.sh            # brew packages, liba53, sipauthserve, smqueue and OpenBTS; asks for sudo once to create /opt/openbts
+$ sudo gmake install         # OpenBTS and the transceiver into /opt/openbts/OpenBTS, launchd plists
+$ package/macos/setup-db.sh  # the three configuration databases in /opt/openbts/etc/OpenBTS
 ```
 
-Once it is finished, you can proceed with the installation of OpenBTS as follows:
+Probe the radio first so UHD loads its firmware and FPGA image:
 
 ```
-$ ./autogen.sh
-$ ./configure --with-uhd # use different options for other drivers
-$ make -j$(nproc)
-$ sudo make install
-$ sudo ldconfig
+$ uhd_usrp_probe
 ```
 
-And then we can launch everything!
-
-## Running everything
-
-Preferably run the probe UHD tool to load the firmware and FPGA into the USRP first:
+Then either start the three launchd services (see PORTING.md) or run them by hand in separate terminals:
 
 ```
-$ uhd_usrp_probe 
-[INFO] [UHD] linux; GNU C++ version 11.2.0; Boost_107400; UHD_4.1.0.5-3
-[INFO] [B200] Loading firmware image: /usr/share/uhd/images/usrp_b200_fw.hex...
-[INFO] [B200] Detected Device: B210
-[INFO] [B200] Loading FPGA image: /usr/share/uhd/images/usrp_b210_fpga.bin...
-[...]
+$ /opt/openbts/sbin/sipauthserve
+$ /opt/openbts/sbin/smqueue
+$ cd /opt/openbts/OpenBTS && sudo ./OpenBTS
+$ /opt/openbts/OpenBTS/OpenBTSDo      # the OpenBTS command line
 ```
 
-You can use `screen`, `tmux` or just laucnh everything except `OpenBTS` in background:
+Manual build: `./autogen.sh && ./configure --with-uhd && gmake -j"$(sysctl -n hw.ncpu)"`. Use `gmake` from Homebrew's
+`make`; Apple's `/usr/bin/make` is 3.81.
 
-```
-$ sudo smqueue &
-$ sudo sipauthserve &
-$ sudo /OpenBTS/OpenBTS
-```
-
-And voilà!
-
-# Docker container
-
-A Docker images has been also generated for the backup and is ready to use with all installed tools: https://hub.docker.com/r/penthertz/openbts
+RF: transmit only into a shielded enclosure or under a licence.
 
 # Fuzzing with OpenBTS
 
@@ -88,11 +69,7 @@ For free support, please subscribe to openbts-discuss@lists.sourceforge.net.
 See http://sourceforge.net/mailarchive/forum.php?forum_name=openbts-discuss
 and https://lists.sourceforge.net/lists/listinfo/openbts-discuss for details.
 
-A5/3 support requires installation of liba53.  This can be installed from:
-git@github.com:RangeNetworks/liba53.git
-
-Starting with release 4, OpenBTS requires zeromq (zmq).  This can be installed by running:
-$ sudo ./NodeManager/install_libzmq.sh
+A5/3 support requires liba53 and zeromq; preinstall.sh builds and installs them (brew install zeromq cppzmq).
 
 For additional information, refer to http://openbts.org.
 
@@ -125,16 +102,10 @@ By default, OpenBTS assumes the following UDP port assignments:
 5064 -- subscriber registry SIP interface
 5700-range -- OpenBTS-transceiver interface
 
-These can be controlled in the CONFIG table in /etc/OpenBTS.db.
+These can be controlled in the CONFIG table in /opt/openbts/etc/OpenBTS/OpenBTS.db.
 
-Standrd paths:
-/OpenBTS -- Binary installation and authorization keys.
-/etc/OpenBTS -- Configuration databases.
-/var/run/ -- Real-time reporting databases.
-
-The script apps/setUpFiles.sh will create these directories and install the
-correct files in them.
-
+Install paths: see the layout table in PORTING.md (everything lives under /opt/openbts).
+The config databases are created by package/macos/setup-db.sh.
 
 Releases 2.5 and later include the smqueue SMS server.  It is NOT part of the
 normal GNU build process with the rest of OpenBTS.  To build smqueue, go

@@ -1,4 +1,4 @@
-# OpenBTS on macOS (Apple Silicon)
+# iOpenBTS on macOS (Apple Silicon)
 
 OpenBTS, its transceiver, `sipauthserve` (subscriberRegistry) and `smqueue` build and run on
 macOS 27/arm64 against Homebrew's UHD, oRTP, libosip and ZeroMQ. This file records how to build and
@@ -8,7 +8,7 @@ a real SDR or a phone yet.
 ## Quick start
 
 ```
-./preinstall-macos.sh                 # brew deps, liba53, sipauthserve, smqueue, OpenBTS (nothing needs root but one `sudo mkdir /opt/openbts`)
+./preinstall.sh                 # brew deps, liba53, sipauthserve, smqueue, OpenBTS (nothing needs root but one `sudo mkdir /opt/openbts`)
 sudo gmake install                    # OpenBTS + transceiver into /opt/openbts/OpenBTS, launchd plists
 package/macos/setup-db.sh             # the three config databases
 ```
@@ -21,25 +21,24 @@ Apple's `/usr/bin/make` is 3.81 and garbles parallel output.
 
 ## Layout
 
-Linux keeps its FHS paths. On macOS `/` is read-only and `/etc/init`, rsyslog and logrotate do not
-exist, so everything is under the prefix (default `/opt/openbts`):
+`/` is read-only on macOS, so everything is under the prefix (default `/opt/openbts`):
 
-| what | Linux | macOS | configure option |
-|---|---|---|---|
-| binaries, `transceiver` | `/OpenBTS` | `/opt/openbts/OpenBTS` | `--with-openbts-root` |
-| config databases | `/etc/OpenBTS` | `/opt/openbts/etc/OpenBTS` | `--with-config-dir` |
-| reporting databases | `/var/run` | `/opt/openbts/var/run/openbts` | `--with-run-dir` |
-| stats DB, logs | `/var/log` | `/opt/openbts/var/log` | `--with-log-dir` |
-| smqueue CDR | `/var/lib/OpenBTS` | `/opt/openbts/var/lib/OpenBTS` | `--with-lib-dir` |
-| subscriber registry | `/var/lib/asterisk/sqlite3dir/sqlite3.db` | `/opt/openbts/var/lib/OpenBTS/sqlite3.db` | `--with-subscriber-db` |
+| what | default | configure option |
+|---|---|---|
+| binaries, `transceiver` | `/opt/openbts/OpenBTS` | `--with-openbts-root` |
+| config databases | `/opt/openbts/etc/OpenBTS` | `--with-config-dir` |
+| reporting databases | `/opt/openbts/var/run/openbts` | `--with-run-dir` |
+| stats DB, logs | `/opt/openbts/var/log` | `--with-log-dir` |
+| smqueue CDR | `/opt/openbts/var/lib/OpenBTS` | `--with-lib-dir` |
+| subscriber registry | `/opt/openbts/var/lib/OpenBTS/sqlite3.db` | `--with-subscriber-db` |
 
-The values reach the C++ as `-DOPENBTS_*_DIR`; `CommonLibs/OpenBTSPaths.h` holds the Linux defaults
-for any build that doesn't pass them. `OpenBTSConfigFile`, `SIPAuthServeConfigFile` and
+The values reach the C++ as `-DOPENBTS_*_DIR`; `CommonLibs/OpenBTSPaths.h` holds the same defaults
+for any build that doesn't pass them. `./configure` refuses to run on a non-Darwin host. `OpenBTSConfigFile`, `SIPAuthServeConfigFile` and
 `SMQueueConfigFile` still override each daemon's config database at run time.
 
 OpenBTS starts `./transceiver` relative to its working directory, so run it from the install
-directory (the launchd plist does). It does not stop the transceiver when it exits (Linux's Upstart
-`post-stop` kills it); launchd kills the whole process group, but when running by hand a stray
+directory (the launchd plist does). It does not stop the transceiver when it exits; launchd kills
+the whole process group, but when running by hand a stray
 `transceiver` keeps UDP ports 5700–5802 and the next start fails with `bind(port 5800) failed`.
 
 Logs: OpenBTS logs through `syslog`, which macOS keeps in the unified log:
@@ -82,10 +81,13 @@ described in its header, including the one-time `nat-anchor "com.openbts"` line 
 
 ## What changed
 
+This is a macOS-only tree: the Linux packaging (Debian/RPM, Upstart, rsyslog, logrotate, iptables),
+`libcoredumper`, the Linux tun device, `/proc` writes and `SCHED_FIFO` paths were removed.
+
 - **Build system:** Homebrew prefix probing; `zmq.hpp` checked as C++; a real liba53 link test (the
   old one looked for `_init`, which exists in every ELF `.so`); oRTP found as a framework (Homebrew
   ships only `ortp.framework`) via `$(ORTP_LIBS)`; the oRTP version probe no longer uses GCC-only
-  `-I=` so `ORTP_NEW_API` is now defined; `-std=gnu++17` pinned; `-lcoredumper` only on Linux.
+  `-I=` so `ORTP_NEW_API` is now defined; `-std=gnu++17` pinned; no `-lcoredumper`.
 - **CommonLibs** (fork, `macos` branch): `Utils.h` no longer re-exports all of `std::` through
   `using namespace Utils` (that made `complex` and `bind` ambiguous); `pthread_mutex_timedlock`
   emulation; page-aligned thread stacks; `gettid`; coredumper and pid-file fallbacks;
@@ -115,7 +117,6 @@ Tested on this machine (macOS 27.2, arm64, no root, no SDR):
 - `sudo gmake install`, the launchd plists, `newsyslog`;
 - a USRP: `uhd_usrp_probe`, running OpenBTS against it, timing under real uplink load;
 - a phone attaching, a call or SMS through `sipauthserve`/`smqueue`;
-- Linux: the Linux branches are unchanged in intent and the layout defaults were checked in
-  isolation, but nothing was rebuilt on Linux.
+
 
 RF: transmit only into a shielded enclosure or under a licence.
