@@ -60,7 +60,6 @@ const char* gOpenBTSWelcome =
 	"Incorporated BSD/MIT-style libraries and components:\n"
 	"  A5/1 Pedagogical Implementation, Simplified BSD License, Copyright 1998-1999 Marc Briceno, Ian Goldberg, and David Wagner\n"
 	"  JsonBox, Copyright 2011 Anhero Inc.\n"
-        "  Google Core Dumper, BSD 3-Clause License, Copyright (c) 2005-2007, Google Inc.\n"
 	"Incorporated public domain libraries and components:\n"
 	"  sqlite3, released to public domain 15 Sept 2001, www.sqlite.org\n"
 	"\n"

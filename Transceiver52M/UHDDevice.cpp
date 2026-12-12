@@ -26,6 +26,7 @@
 #include <uhd/property_tree.hpp>
 #include <uhd/usrp/multi_usrp.hpp>
 #include <uhd/utils/thread.hpp>
+#include <chrono>
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -291,6 +292,15 @@ private:
 	size_t rx_pkt_cnt;
 	size_t drop_cnt;
 	uhd::time_spec_t prev_ts;
+	int rx_timeouts = 0;
+
+	// OPENBTS_UHD_STATS=1: every 5 s print how far ahead of the newest received packet
+	// the transmit bursts are being handed to UHD (the transmit timing margin).
+	volatile double dbg_rx_secs = 0.0;
+	bool dbg_stats = getenv("OPENBTS_UHD_STATS") != NULL;
+	double dbg_min_margin = 1e9, dbg_sum_margin = 0.0;
+	unsigned long dbg_tx_calls = 0, dbg_neg = 0;
+	std::chrono::steady_clock::time_point dbg_last = std::chrono::steady_clock::now();
 
 	TIMESTAMP ts_offset;
 	smpl_buf *rx_smpl_buf;
@@ -661,17 +671,25 @@ bool uhd_device::flush_recv(size_t num_pkts)
 
 void uhd_device::restart(uhd::time_spec_t ts)
 {
-	uhd::stream_cmd_t cmd = uhd::stream_cmd_t::STREAM_MODE_STOP_CONTINUOUS;
-	rx_stream->issue_stream_cmd(cmd);
+	// After a USB stall the device can refuse the control transfers; UHD then throws.
+	// Leave cleanly (OpenBTS / launchd restart the transceiver) rather than abort().
+	try {
+		uhd::stream_cmd_t cmd = uhd::stream_cmd_t::STREAM_MODE_STOP_CONTINUOUS;
+		rx_stream->issue_stream_cmd(cmd);
 
-	flush_recv(50);
+		flush_recv(50);
 
-	usrp_dev->set_time_now(ts);
-	aligned = false;
+		usrp_dev->set_time_now(ts);
+		aligned = false;
 
-	cmd = uhd::stream_cmd_t::STREAM_MODE_START_CONTINUOUS;
-	cmd.stream_now = true;
-	rx_stream->issue_stream_cmd(cmd);
+		cmd = uhd::stream_cmd_t::STREAM_MODE_START_CONTINUOUS;
+		cmd.stream_now = true;
+		rx_stream->issue_stream_cmd(cmd);
+	} catch (const std::exception &e) {
+		LOG(ALERT) << "UHD: stream restart failed: " << e.what();
+		fflush(NULL);
+		_exit(255);
+	}
 }
 
 bool uhd_device::start()
@@ -734,8 +752,14 @@ int uhd_device::check_rx_md_err(uhd::rx_metadata_t &md, ssize_t num_smpls)
 
 		switch (md.error_code) {
 		case uhd::rx_metadata_t::ERROR_CODE_TIMEOUT:
-			LOG(ALERT) << "UHD: Receive timed out";
-			return ERROR_UNRECOVERABLE;
+			// A USB stall on a busy host can starve the stream for >100 ms. Restart the
+			// stream a few times in a row before giving up on the radio.
+			if (++rx_timeouts > 5) {
+				LOG(ALERT) << "UHD: Receive timed out";
+				return ERROR_UNRECOVERABLE;
+			}
+			LOG(ALERT) << "UHD: Receive timed out, restarting stream (" << rx_timeouts << "/5)";
+			return ERROR_TIMING;
 		case uhd::rx_metadata_t::ERROR_CODE_OVERFLOW:
 		case uhd::rx_metadata_t::ERROR_CODE_LATE_COMMAND:
 		case uhd::rx_metadata_t::ERROR_CODE_BROKEN_CHAIN:
@@ -760,7 +784,9 @@ int uhd_device::check_rx_md_err(uhd::rx_metadata_t &md, ssize_t num_smpls)
 			   << "Previous time: " << prev_ts.get_real_secs();
 		return ERROR_TIMING;
 	} else {
+		rx_timeouts = 0;
 		prev_ts = ts;
+		dbg_rx_secs = ts.get_real_secs();
 	}
 
 	return 0;
@@ -810,7 +836,8 @@ int uhd_device::readSamples(short *buf, int len, bool *overrun,
 		case ERROR_UNRECOVERABLE:
 			LOG(ALERT) << "UHD: Version " << uhd::get_version_string();
 			LOG(ALERT) << "UHD: Unrecoverable error, exiting...";
-			exit(-1);
+			fflush(NULL);
+			_exit(255);	// not exit(): static destructors race the other running threads
 		case ERROR_TIMING:
 			restart(prev_ts);
 		case ERROR_UNHANDLED:
@@ -881,13 +908,29 @@ int uhd_device::writeSamples(short *buf, int len, bool *underrun,
 		}
 	}
 
+	if (dbg_stats && dbg_rx_secs > 0.0) {
+		double margin = metadata.time_spec.get_real_secs() - dbg_rx_secs;
+		if (margin < dbg_min_margin) dbg_min_margin = margin;
+		dbg_sum_margin += margin;
+		dbg_tx_calls++;
+		if (margin < 0) dbg_neg++;
+		auto now = std::chrono::steady_clock::now();
+		if (now - dbg_last > std::chrono::seconds(5)) {
+			fprintf(stderr, "\n[txstats] sends=%lu min_margin=%.2fms avg_margin=%.2fms negative=%lu\n",
+				dbg_tx_calls, dbg_min_margin * 1e3, dbg_sum_margin / dbg_tx_calls * 1e3, dbg_neg);
+			dbg_min_margin = 1e9; dbg_sum_margin = 0; dbg_tx_calls = 0; dbg_neg = 0;
+			dbg_last = now;
+		}
+	}
+
 	size_t num_smpls = tx_stream->send(buf, len, metadata);
 
 	if (num_smpls != (unsigned) len) {
 		LOG(ALERT) << "UHD: Device send timed out";
 		LOG(ALERT) << "UHD: Version " << uhd::get_version_string();
 		LOG(ALERT) << "UHD: Unrecoverable error, exiting...";
-		exit(-1);
+		fflush(NULL);
+		_exit(255);
 	}
 
 	return num_smpls;

@@ -137,6 +137,24 @@ static std::string fileSinkIdentity()
   return out + "}";
 }
 
+// Transmit latency in GSM frames (default 3, or 8 on macOS). The fixed-window USRPs (B2xx, N2xx, X3xx)
+// do not adapt it, so a USB host slower than a typical Linux box may need more.
+static int txLatencyFrames()
+{
+#if defined(__APPLE__)
+  // Measured on a B210 over USB 3: 3 frames gives ~4 underflows and ~15 late bursts a
+  // second and eventually a stalled stream; 8 frames is nearly clean.
+  int frames = 8;
+#else
+  int frames = 3;
+#endif
+  if (const char *e = getenv("OPENBTS_TX_LATENCY_FRAMES")) {
+    int v = atoi(e);
+    if (v >= 1 && v <= 16) frames = v;
+  }
+  return frames;
+}
+
 int main(int argc, char *argv[])
 {
   int trxPort, radioType, fail = 0;
@@ -237,7 +255,7 @@ int main(int argc, char *argv[])
     goto shutdown;
   }
 
-  trx = new Transceiver(trxPort, trxAddr.c_str(), SPS, GSM::Time(3,0), radio);
+  trx = new Transceiver(trxPort, trxAddr.c_str(), SPS, GSM::Time(txLatencyFrames(),0), radio);
   if (!trx->init()) {
     LOG(ALERT) << "Failed to initialize transceiver";
     fail = 1;

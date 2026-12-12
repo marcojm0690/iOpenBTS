@@ -73,6 +73,20 @@ described in its header, including the one-time `nat-anchor "com.openbts"` line 
 - The transceiver's receive thread calls UHD's `set_thread_priority_safe()` and then a Mach
   time-constraint policy (`setRealtimeThread()` in CommonLibs: 4.615 ms period, 1.5 ms computation,
   4 ms constraint). No privileges needed. `OPENBTS_NO_REALTIME=1` disables it.
+- The transmit service thread and the transmit-queue thread get the same policy. Without it macOS
+  delayed the transmit loop by up to ~70 ms, so bursts reached UHD after their deadline
+  (underflow `U` / late `L` on the console).
+- **Transmit latency defaults to 8 GSM frames on macOS** (3 elsewhere); override with
+  `OPENBTS_TX_LATENCY_FRAMES=1..16`. The B2xx uses a fixed transmit window, so this is not adaptive.
+  On a B210 over USB 3 it took underflow/late counts from roughly 25/120 to 3/14 per 40 s.
+- `OPENBTS_UHD_STATS=1` prints, every 5 s, how far ahead of the newest received packet the transmit
+  bursts are handed to UHD (min/avg margin, count of negative margins).
+- This Mac drops USB data now and then even with no OpenBTS running: UHD's own `benchmark_rate`
+  (duplex, 1.083 Msps) logged 4 overruns, 6 underruns and 124k dropped samples in 10 minutes. The
+  transceiver therefore restarts the receive stream on a receive timeout (up to 5 in a row) instead
+  of exiting; if the restart itself fails it exits with status 255 and OpenBTS (or launchd's
+  `KeepAlive`) brings the stack back. It uses `_exit`, since `exit` raced the logger's static
+  destructors and segfaulted.
 - GGSN threads use `QOS_CLASS_USER_INTERACTIVE` instead of `SCHED_FIFO`, which macOS won't grant.
 - **No NEON port.** `convolve.c`/`convert.c` run their scalar paths on arm64 (the SSE paths are
   x86-only). With the file sink the transceiver used about 4–11 % of one core, with no zero-filled
@@ -111,11 +125,21 @@ Tested on this machine (macOS 27.2, arm64, no root, no SDR):
 - `setRealtimeThread()` applying the policy (mean timer lateness 1.41 ms → 0.01 ms on an idle
   machine).
 
+Tested with a USRP B210 (USB 3, UHD 4.11, into a dummy load, no root, scratch prefix):
+
+- `uhd_find_devices` / `uhd_usrp_probe`, receive-only capture, 60 s duplex `benchmark_rate` clean and
+  10 min with the drops described above;
+- sipauthserve + smqueue + OpenBTS + transceiver all up; the cell broadcasts SI1-6 (MCC 001, MNC 01,
+  ARFCN 51, 945.2 MHz); CLI `noise`, `sysinfo`, `tmsis`, `calls`, `chans` answer;
+- stability: a 5 min soak at 8 frames latency ran with no transceiver exit. Long soaks (>10 min) and
+  a stall-free USB path are **not** established: before the fixes above the transceiver died after
+  10 s to 4.5 min, and the 120 s-periodic receive stalls were not root-caused.
+
 **Not tested** (needs root, hardware or a phone — please try these):
 
 - creating the real utun, the `ifconfig`/`route` calls, forwarding and the pf NAT rule;
 - `sudo gmake install`, the launchd plists, `newsyslog`;
-- a USRP: `uhd_usrp_probe`, running OpenBTS against it, timing under real uplink load;
+- timing under real uplink load (no handset was attached);
 - a phone attaching, a call or SMS through `sipauthserve`/`smqueue`;
 
 

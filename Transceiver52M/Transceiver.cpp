@@ -845,6 +845,10 @@ void *RxServiceLoopAdapter(Transceiver *transceiver)
 
 void *TxServiceLoopAdapter(Transceiver *transceiver)
 {
+  // The transmit loop wakes on the radio clock and must hand each burst to the radio
+  // inside the latency window; without a real-time policy macOS delays it by tens of ms.
+  transceiver->setPriority();
+
   while (1) {
     transceiver->driveTransmitFIFO();
     pthread_testcancel();
@@ -863,6 +867,8 @@ void *ControlServiceLoopAdapter(Transceiver *transceiver)
 
 void *TransmitPriorityQueueServiceLoopAdapter(Transceiver *transceiver)
 {
+  transceiver->setPriority();
+
   while (1) {
     bool stale = false;
     // Flush the UDP packets until a successful transfer.
