@@ -17,21 +17,24 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#if defined(__APPLE__)
 #include <stdlib.h>
-#else
-#if defined(__APPLE__)
-#include <stdlib.h>
-#else
-#include <malloc.h>
-#endif
-#endif
 #include <string.h>
 #include <stdio.h>
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
+
+/* glibc's memalign() (malloc.h) isn't available on all platforms (e.g. macOS
+ * has neither the function nor the header). posix_memalign() is POSIX and
+ * portable everywhere this needs to build. */
+static void *portable_memalign(size_t alignment, size_t size)
+{
+	void *ptr = NULL;
+	if (posix_memalign(&ptr, alignment, size) != 0)
+		return NULL;
+	return ptr;
+}
 
 #ifdef HAVE_SSE3
 #include <xmmintrin.h>
@@ -715,13 +718,7 @@ int base_convolve_complex(float *x, int x_len,
 void *convolve_h_alloc(int len)
 {
 #ifdef HAVE_SSE3
-	#if defined(__APPLE__)
-	void *ptr = NULL;
-	if (posix_memalign(&ptr, 16, len * 2 * sizeof(float)) != 0) return NULL;
-	return (float *)ptr;
-#else
-	return memalign(16, len * 2 * sizeof(float));
-#endif
+	return portable_memalign(16, len * 2 * sizeof(float));
 #else
 	return malloc(len * 2 * sizeof(float));
 #endif

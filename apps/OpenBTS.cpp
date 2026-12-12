@@ -26,11 +26,12 @@
 #include <unistd.h>
 
 #include "OpenBTSConfig.h"
+#include "OpenBTSPaths.h"
 std::vector<std::string> configurationCrossCheck(const std::string& key);
 std::string getARFCNsString(unsigned band);
 // Load configuration from a file.
 static const char *cOpenBTSConfigEnv = "OpenBTSConfigFile";
-static const char *cOpenBTSConfigFile = getenv(cOpenBTSConfigEnv)?getenv(cOpenBTSConfigEnv):"/etc/OpenBTS/OpenBTS.db";
+static const char *cOpenBTSConfigFile = getenv(cOpenBTSConfigEnv)?getenv(cOpenBTSConfigEnv):OPENBTS_CONFIG_DB;
 OpenBTSConfig gConfig(cOpenBTSConfigFile,"OpenBTS", getConfigurationKeys());
 
 

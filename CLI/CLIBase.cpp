@@ -19,6 +19,8 @@
 #include <Configuration.h>
 #include "CLI.h"
 
+using std::endl;
+
 namespace CommandLine {
 
 

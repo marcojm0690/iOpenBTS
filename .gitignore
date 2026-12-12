@@ -49,3 +49,6 @@ TransceiverRAD1/PowerScanner
 debian/files
 debian/substvars
 debian/openbts*
+*~
+*.loT
+/deps/

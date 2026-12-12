@@ -23,6 +23,7 @@
 
 #include <Globals.h>
 #include "OpenBTSConfig.h"
+#include <OpenBTSPaths.h>
 
 std::string getARFCNsString(unsigned band) {
 	std::stringstream ss;
@@ -634,7 +635,7 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
-	{ ConfigurationKey tmp("Control.Reporting.PhysStatusTable","/var/run/ChannelTable.db",
+	{ ConfigurationKey tmp("Control.Reporting.PhysStatusTable",OPENBTS_RUN_DIR "/ChannelTable.db",
 		"",
 		ConfigurationKey::CUSTOMERWARN,
 		ConfigurationKey::FILEPATH,
@@ -645,7 +646,7 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
-	{ ConfigurationKey tmp("Control.Reporting.StatsTable","/var/log/OpenBTSStats.db",
+	{ ConfigurationKey tmp("Control.Reporting.StatsTable",OPENBTS_LOG_DIR "/OpenBTSStats.db",
 		"",
 		ConfigurationKey::CUSTOMERWARN,
 		ConfigurationKey::FILEPATH,
@@ -656,7 +657,7 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
-	{ ConfigurationKey tmp("Control.Reporting.TMSITable","/var/run/TMSITable.db",
+	{ ConfigurationKey tmp("Control.Reporting.TMSITable",OPENBTS_RUN_DIR "/TMSITable.db",
 		"",
 		ConfigurationKey::CUSTOMERWARN,
 		ConfigurationKey::FILEPATH,
@@ -691,7 +692,7 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
-	{ ConfigurationKey tmp("Control.Reporting.TransactionTable","/var/run/TransactionTable.db",
+	{ ConfigurationKey tmp("Control.Reporting.TransactionTable",OPENBTS_RUN_DIR "/TransactionTable.db",
 		"",
 		ConfigurationKey::CUSTOMERWARN,
 		ConfigurationKey::FILEPATH,
@@ -2616,7 +2617,7 @@ ConfigurationKeyMap getConfigurationKeys()
 	map[tmp.getName()] = tmp;
 	}
 
-	{ ConfigurationKey tmp("Peering.NeighborTable.Path","/var/run/NeighborTable.db",
+	{ ConfigurationKey tmp("Peering.NeighborTable.Path",OPENBTS_RUN_DIR "/NeighborTable.db",
 		"",
 		ConfigurationKey::CUSTOMERWARN,
 		ConfigurationKey::FILEPATH,

@@ -20,11 +20,6 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
-#if defined(__APPLE__)
-#include <stdlib.h>
-#else
-#include <malloc.h>
-#endif
 #include <iostream>
 
 #include "Resampler.h"
@@ -38,6 +33,17 @@ extern "C" {
 #endif
 
 #define MAX_OUTPUT_LEN		4096
+
+/* glibc's memalign() (malloc.h) isn't available on all platforms (e.g.
+ * macOS has neither the function nor the header). posix_memalign() is
+ * POSIX and portable everywhere this needs to build. */
+static void *portable_memalign(size_t alignment, size_t size)
+{
+	void *ptr = NULL;
+	if (posix_memalign(&ptr, alignment, size) != 0)
+		return NULL;
+	return ptr;
+}
 
 static float sinc(float x)
 {
@@ -70,14 +76,8 @@ bool Resampler::initFilters(float bw)
 	}
 
 	for (size_t i = 0; i < p; i++) {
-#if defined(__APPLE__)
-		void *ptr = NULL;
-		if (posix_memalign(&ptr, 16, filt_len * 2 * sizeof(float)) != 0) ptr = NULL;
-		partitions[i] = (float *)ptr;
-#else
 		partitions[i] = (float *)
-				memalign(16, filt_len * 2 * sizeof(float));
-#endif
+				portable_memalign(16, filt_len * 2 * sizeof(float));
 	}
 
 	/* 

@@ -36,8 +36,9 @@
 #include <GSMCommon.h>
 #include <Logger.h>
 #include <Configuration.h>
+#include <OpenBTSPaths.h>
 
-#define CONFIGDB            "/etc/OpenBTS/OpenBTS.db"
+#define CONFIGDB            OPENBTS_CONFIG_DB
 
 /* Samples-per-symbol for downlink path
  *     4 - Uses precision modulator (more computation, less distortion)

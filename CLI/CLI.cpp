@@ -27,7 +27,7 @@
 
 namespace CommandLine {
 
-using std::map; using std::string; using std::ostream;
+using std::map; using std::string; using std::ostream; using std::endl; using std::cout; using std::cin;
 
 /** Standard responses in the CLI, much mach erorrCode enum. */
 static const char* standardResponses[] = {

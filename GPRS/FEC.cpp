@@ -20,7 +20,6 @@
 #include "RLCEngine.h"
 #include "FEC.h"
 #include "GSMTAPDump.h"
-#include "../TransceiverRAD1/Transceiver.h"	// For Transceiver::IGPRS
 #define FEC_DEBUG 0
 
 namespace GPRS {
@@ -86,7 +85,10 @@ bool chCompareFunc(PDCHCommon*ch1, PDCHCommon*ch2)
 }
 
 void PDCHL1FEC::mchStart() {
-	getRadio()->setSlot(TN(),Transceiver::IGPRS);
+	// setSlot() just takes a plain unsigned, not really a Transceiver::ChannelCombination
+	// (which is private to Transceiver and not accessible here; see the same pattern in
+	// GSM/GSMConfig.cpp). 10 => Transceiver.h enum ChannelCombination = IGPRS
+	getRadio()->setSlot(TN(),10);
 	// Load up the GPRS filler idle burst tables in the transceiver.
 	// We could use any consecutive bsn, but lets use ones around the current time
 	// just to make sure they get through in case someone is triaging somewhere.
@@ -101,7 +103,8 @@ void PDCHL1FEC::mchStart() {
 	debug_test();
 }
 void PDCHL1FEC::mchStop() {
-	getRadio()->setSlot(TN(),Transceiver::I);
+	// 1 => Transceiver.h enum ChannelCombination = I
+	getRadio()->setSlot(TN(),1);
 	mchOldFec->setGPRS(false,NULL);
 }
 
@@ -356,7 +359,8 @@ void PDCHL1Downlink::sendIdleFrame(RLCBSN_t bsn)
 	//mchCS1Enc.encodeFrame41(tobits,0);
 	//transmit(bsn,mchCS1Enc.mI,qCS1,Transceiver::SET_FILLER_FRAME);
 	mchEnc.encodeCS1(tobits);
-	transmit(bsn,mchEnc.mI,qCS1,Transceiver::SET_FILLER_FRAME);
+	// 0x10 => Transceiver.h enum TransceiverFlags = SET_FILLER_FRAME
+	transmit(bsn,mchEnc.mI,qCS1,0x10);
 }
 
 void PDCHL1Downlink::bugFixIdleFrame()

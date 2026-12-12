@@ -50,7 +50,7 @@ ourlibs = \
 	$(ORTP_LIBS)
 
 OpenBTS_SOURCES = OpenBTS.cpp GetConfigurationKeys.cpp
-OpenBTS_LDADD = $(ourlibs) -ldl -lortp -la53 -lcoredumper 
+OpenBTS_LDADD = $(ourlibs) -ldl $(ORTP_LIBS) -la53 $(COREDUMPER_LIBS)
 OpenBTS_LDFLAGS = $(GPROF_OPTIONS) -rdynamic
 
 clilibs= \
@@ -68,6 +68,7 @@ EXTRA_DIST = \
 	OpenBTS.example.sql \
 	openbts.conf \
 	iptables.rules \
+	pf.openbts.conf \
 	logrotated.OpenBTS \
 	openbtsconfig \
 	OpenBTSDo \
@@ -77,18 +78,40 @@ EXTRA_DIST = \
 	importConfigTable.sh \
 	generateTeX.sh
 
+if DARWIN
+# macOS: everything lives under the configured directories (default prefix
+# /opt/openbts). No Upstart, rsyslog, logrotate or /home/openbts; the services
+# are launchd daemons, installed with their paths filled in.
+LAUNCHD_DIR = /Library/LaunchDaemons
+PLIST_SUBST = sed -e 's|@OPENBTS_ROOT_DIR@|$(OPENBTS_ROOT_DIR)|g' \
+	-e 's|@OPENBTS_LOG_DIR@|$(OPENBTS_LOG_DIR)|g' \
+	-e 's|@PREFIX@|$(prefix)|g'
+
 install: OpenBTS OpenBTSCLI
-	mkdir -p "$(DESTDIR)/OpenBTS/"
-	install OpenBTS "$(DESTDIR)/OpenBTS/"
-	install OpenBTSCLI "$(DESTDIR)/OpenBTS/"
-	install OpenBTSDo "$(DESTDIR)/OpenBTS/"
-	chmod +x "$(DESTDIR)/OpenBTS/OpenBTSDo"
-	install .gdbinit "$(DESTDIR)/OpenBTS/"
+	mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/" "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/" \
+		"$(DESTDIR)$(OPENBTS_RUN_DIR)/" "$(DESTDIR)$(OPENBTS_LOG_DIR)/" \
+		"$(DESTDIR)$(OPENBTS_LIB_DIR)/" "$(DESTDIR)$(LAUNCHD_DIR)/"
+	install OpenBTS OpenBTSCLI "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	sed 's|/OpenBTS/OpenBTSCLI|$(OPENBTS_ROOT_DIR)/OpenBTSCLI|' OpenBTSDo > "$(DESTDIR)$(OPENBTS_ROOT_DIR)/OpenBTSDo"
+	chmod +x "$(DESTDIR)$(OPENBTS_ROOT_DIR)/OpenBTSDo"
+	install -m 644 OpenBTS.example.sql pf.openbts.conf "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
+	for p in openbts sipauthserve smqueue; do \
+		$(PLIST_SUBST) "$(top_srcdir)/package/macos/org.openbts.$$p.plist.template" \
+			> "$(DESTDIR)$(LAUNCHD_DIR)/org.openbts.$$p.plist" || exit 1; \
+	done
+else
+install: OpenBTS OpenBTSCLI
+	mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	install OpenBTS "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	install OpenBTSCLI "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	install OpenBTSDo "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	chmod +x "$(DESTDIR)$(OPENBTS_ROOT_DIR)/OpenBTSDo"
+	install .gdbinit "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
 	mkdir -p "$(DESTDIR)/etc/init/"
 	install openbts.conf "$(DESTDIR)/etc/init/"
-	mkdir -p "$(DESTDIR)/etc/OpenBTS/"
-	install iptables.rules "$(DESTDIR)/etc/OpenBTS/"
-	install OpenBTS.example.sql "$(DESTDIR)/etc/OpenBTS/"
+	mkdir -p "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
+	install iptables.rules "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
+	install OpenBTS.example.sql "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/"
 	mkdir -p "$(DESTDIR)/etc/rsyslog.d/"
 	mkdir -p "$(DESTDIR)/etc/logrotate.d/"
 	install rsyslogd.OpenBTS.conf "$(DESTDIR)/etc/rsyslog.d/OpenBTS.conf"
@@ -96,4 +119,4 @@ install: OpenBTS OpenBTSCLI
 	mkdir -p "$(DESTDIR)/home/openbts/"
 	install CLI "$(DESTDIR)/home/openbts/"
 	install openbtsconfig "$(DESTDIR)/home/openbts/"
-
+endif

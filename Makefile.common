@@ -20,7 +20,16 @@
 #
 
 GPROF_OPTIONS ?=
-AM_CXXFLAGS := -g -O2 -Wall -pthread -ldl -rdynamic -DTIMESTAMP_ISO=`date +'"%Y-%m-%dT%H:%M:%S"'`
+# NOTE: this used to omit -std= entirely, silently relying on whatever C++
+# standard the ambient $(CXX) happens to default to. That's fragile even
+# setting portability aside: UHD (>= ~4.x) headers use C++17 features
+# (std::is_same_v, std::optional, etc.), so any toolchain that doesn't
+# default to at least C++17 -- e.g. Apple's Xcode Command Line Tools clang
+# invoked as "g++", which defaults to C++14 -- fails to compile
+# Transceiver52M/UHDDevice.cpp with unrelated-looking template errors.
+# Pin it explicitly. gnu++17 (not the strict c++17) because the codebase
+# uses GNU extensions (statement expressions, etc.) elsewhere.
+AM_CXXFLAGS := -g -O2 -Wall -pthread -ldl -rdynamic -std=gnu++17 -DTIMESTAMP_ISO=`date +'"%Y-%m-%dT%H:%M:%S"'`
 # AM_CFLAGS := -g -O2 -DTIMESTAMP_ISO=`date +'"%Y-%m-%dT%H:%M:%S"'`
 
 # (oley) Each piece has its own set defined in their own */Makefile.am, overwriting these
@@ -48,6 +57,12 @@ REPOREV = -D'REPO_REV="$(shell ./$(top_builddir)/Globals/GrabRepoInfo.sh $(top_b
 
 STD_DEFINES_AND_INCLUDES = $(GPROF_OPTIONS) \
 	$(REPOREV) \
+	-DOPENBTS_ROOT_DIR='"$(OPENBTS_ROOT_DIR)"' \
+	-DOPENBTS_CONFIG_DIR='"$(OPENBTS_CONFIG_DIR)"' \
+	-DOPENBTS_RUN_DIR='"$(OPENBTS_RUN_DIR)"' \
+	-DOPENBTS_LOG_DIR='"$(OPENBTS_LOG_DIR)"' \
+	-DOPENBTS_LIB_DIR='"$(OPENBTS_LIB_DIR)"' \
+	-DOPENBTS_SUBSCRIBER_DB='"$(OPENBTS_SUBSCRIBER_DB)"' \
 	-I$(APPS_INCLUDEDIR) \
 	-I$(COMMON_INCLUDEDIR) \
 	-I$(CONTROL_INCLUDEDIR) \

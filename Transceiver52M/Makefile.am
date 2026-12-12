@@ -104,15 +104,15 @@ endif
 #uhd wins
 if UHD
 install: transceiver
-	@mkdir -p "$(DESTDIR)/OpenBTS/"
-	install transceiver "$(DESTDIR)/OpenBTS/"
+	@mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	install transceiver "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
 else
 if USRP1
 install: transceiver
 	@mkdir -p "$(DESTDIR)/usr/local/share/usrp/rev4/"
 	install std_inband.rbf "$(DESTDIR)/usr/local/share/usrp/rev4/"
-	@mkdir -p "$(DESTDIR)/OpenBTS/"
-	install transceiver "$(DESTDIR)/OpenBTS/"
+	@mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
+	install transceiver "$(DESTDIR)$(OPENBTS_ROOT_DIR)/"
 else
 #we should never be here, as one of the above mustbe defined for us to build
 endif
