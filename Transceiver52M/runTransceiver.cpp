@@ -35,6 +35,7 @@
 
 #include <GSMCommon.h>
 #include <Logger.h>
+#include <Threads.h>
 #include <Configuration.h>
 #include <OpenBTSPaths.h>
 
@@ -263,6 +264,7 @@ int main(int argc, char *argv[])
   }
   trx->receiveFIFO(radio->receiveFIFO());
   trx->start();
+  startMemoryWiring("transceiver");
 
   while (!gbShutdown)
     sleep(1);
@@ -270,14 +272,12 @@ int main(int argc, char *argv[])
 shutdown:
   std::cout << "Shutting down transceiver..." << std::endl;
 
-  delete trx;
-  delete radio;
-  delete usrp;
-
-  if (fail)
-    return EXIT_FAILURE;
-
-  return 0;
+  // The four service threads and the UHD receive loop are still running here, blocked in
+  // socket and UHD calls that cannot be interrupted safely, and they use trx, radio and usrp.
+  // Deleting those under them is a use-after-free (AddressSanitizer reports it) and used to
+  // end in a segfault. The process is exiting, so let the OS release everything instead.
+  fflush(NULL);
+  _exit(fail ? EXIT_FAILURE : 0);
 }
 
 ConfigurationKeyMap getConfigurationKeys()

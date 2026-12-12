@@ -47,6 +47,11 @@
 /* Number of running values use in noise average */
 #define NOISE_CNT			20
 
+// Stack for each service thread. 32 KB was enough in a release build but left no margin: the
+// control thread overflowed it under AddressSanitizer. 512 KB is macOS's own default for
+// secondary threads; four of them cost 2 MB of address space.
+static const size_t kServiceStackBytes = 512 * 1024;
+
 Transceiver::Transceiver(int wBasePort,
 			 const char *TRXAddress,
 			 int wSPS,
@@ -59,10 +64,10 @@ Transceiver::Transceiver(int wBasePort,
 {
   GSM::Time startTime(random() % gHyperframe,0);
 
-  mRxServiceLoopThread = new Thread(32768);
-  mTxServiceLoopThread = new Thread(32768);
-  mControlServiceLoopThread = new Thread(32768);       ///< thread to process control messages from GSM core
-  mTransmitPriorityQueueServiceLoopThread = new Thread(32768);///< thread to process transmit bursts from GSM core
+  mRxServiceLoopThread = new Thread(kServiceStackBytes);
+  mTxServiceLoopThread = new Thread(kServiceStackBytes);
+  mControlServiceLoopThread = new Thread(kServiceStackBytes);       ///< thread to process control messages from GSM core
+  mTransmitPriorityQueueServiceLoopThread = new Thread(kServiceStackBytes);///< thread to process transmit bursts from GSM core
 
   mRadioInterface = wRadioInterface;
   mTransmitLatency = wTransmitLatency;
@@ -754,7 +759,12 @@ void Transceiver::driveReceiveFIFO()
     SoftVector::iterator burstItr = rxBurst->begin();
 
     for (unsigned int i = 0; i < gSlotLen; i++) {
-      burstString[8+i] =(char) round((*burstItr++)*255.0);
+      // A soft bit is one byte 0..255. Convert through unsigned char: (char) of a value
+      // above 127 is undefined; this puts the same byte on the wire.
+      double soft = round((*burstItr++)*255.0);
+      if (soft < 0.0) soft = 0.0;
+      if (soft > 255.0) soft = 255.0;
+      burstString[8+i] = (char)(unsigned char) soft;
     }
     burstString[gSlotLen+9] = '\0';
     delete rxBurst;

@@ -253,7 +253,7 @@ void ::ARFCNManager::driveRx()
 	// timing error comes in 1/256 symbol steps
 	// because that fits nicely in 2 bytes
 	int timingError = *srp;
-	timingError = (timingError<<8) | (*rp++);
+	timingError = (timingError*256) | (*rp++);	// not <<8: shifting a negative value is undefined
 	// soft symbols
 	float data[gSlotLen];
 	for (unsigned i=0; i<gSlotLen; i++) data[i] = (*rp++) / 256.0F;

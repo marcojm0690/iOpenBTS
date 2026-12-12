@@ -207,7 +207,7 @@ float vectorPower(const signalVector &x)
 float cosLookup(const float x)
 {
   float arg = x*M_1_2PI_F;
-  while (arg > 1.0F) arg -= 1.0F;
+  while (arg >= 1.0F) arg -= 1.0F;	// >=: arg == 1.0 would index one past the table
   while (arg < 0.0F) arg += 1.0F;
 
   const float argT = arg*((float)TABLESIZE);
@@ -221,7 +221,7 @@ float cosLookup(const float x)
 float sinLookup(const float x) 
 {
   float arg = x*M_1_2PI_F;
-  while (arg > 1.0F) arg -= 1.0F;
+  while (arg >= 1.0F) arg -= 1.0F;	// >=: arg == 1.0 would index one past the table
   while (arg < 0.0F) arg += 1.0F;
 
   const float argT = arg*((float)TABLESIZE);
@@ -236,7 +236,7 @@ float sinLookup(const float x)
 ::complex expjLookup(float x)
 {
   float arg = x*M_1_2PI_F;
-  while (arg > 1.0F) arg -= 1.0F;
+  while (arg >= 1.0F) arg -= 1.0F;	// >=: arg == 1.0 would index one past the table
   while (arg < 0.0F) arg += 1.0F;
 
   const float argT = arg*((float)TABLESIZE);
