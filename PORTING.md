@@ -87,6 +87,25 @@ described in its header, including the one-time `nat-anchor "com.openbts"` line 
   of exiting; if the restart itself fails it exits with status 255 and OpenBTS (or launchd's
   `KeepAlive`) brings the stack back. It uses `_exit`, since `exit` raced the logger's static
   destructors and segfaulted.
+- **Memory is wired.** A busy Mac compresses and swaps idle pages (this one had ~7.5 GB of swap in use),
+  and a real-time thread that touches such a page waits for it. macOS has no `mlockall()`, so
+  `startMemoryWiring()` (CommonLibs, called from OpenBTS and the transceiver) walks the address space,
+  `mlock()`s the regions that hold real memory (up to 512 MB) and repeats every 10 s. Needs no
+  privileges. `OPENBTS_NO_WIRE=1` turns it off. Two 10-minute B210 runs each, wiring off vs on:
+
+  | | survived | U | L | negative TX bursts |
+  |---|---|---|---|---|
+  | off | 1 of 2 (died at 576 s) | 55, 20 | 308, 114 | 21, 6 |
+  | on | 2 of 2 | 6, 5 | 56, 80 | 4, 26 |
+
+  Small sample; the direction was the same both times.
+- **Sanitizer builds.** `./configure --with-uhd --with-sanitizers` (use a separate copy of the tree) builds
+  everything with AddressSanitizer and UBSan. Running it against the file sink and the B210 found and
+  fixed: a one-past-the-end read of the trig tables (`sigProcLib.cpp`), a use-after-free at transceiver
+  shutdown, a 32 KB thread stack that overflowed (now 512 KB), a negative left shift, an out-of-range
+  `(char)` conversion, and a misaligned `gethostbyname` result (now `getaddrinfo`). After the fixes, a
+  file-sink run, a 5-minute B210 run and the CommonLibs unit tests (except `ThreadTest`, an unbounded stress
+  test, and `SelfDetectTest`/`UnixSignalTest`) report nothing.
 - GGSN threads use `QOS_CLASS_USER_INTERACTIVE` instead of `SCHED_FIFO`, which macOS won't grant.
 - **No NEON port.** `convolve.c`/`convert.c` run their scalar paths on arm64 (the SSE paths are
   x86-only). With the file sink the transceiver used about 4–11 % of one core, with no zero-filled
@@ -131,9 +150,11 @@ Tested with a USRP B210 (USB 3, UHD 4.11, into a dummy load, no root, scratch pr
   10 min with the drops described above;
 - sipauthserve + smqueue + OpenBTS + transceiver all up; the cell broadcasts SI1-6 (MCC 001, MNC 01,
   ARFCN 51, 945.2 MHz); CLI `noise`, `sysinfo`, `tmsis`, `calls`, `chans` answer;
-- stability: a 5 min soak at 8 frames latency ran with no transceiver exit. Long soaks (>10 min) and
-  a stall-free USB path are **not** established: before the fixes above the transceiver died after
-  10 s to 4.5 min, and the 120 s-periodic receive stalls were not root-caused.
+- stability: a **1-hour soak** of sipauthserve + smqueue + OpenBTS + transceiver on the B210 (release
+  build, wiring on, 8-frame latency) ran with no exit, 1 underflow, 10 late bursts, no negative transmit
+  margins and no stream restarts. Before the memory and shutdown fixes the transceiver died after 10 s to
+  4.5 min. The ~120 s-periodic USB stalls seen earlier did not recur in that hour, so they were not
+  root-caused; longer soaks (4 h+) are not done.
 
 **Not tested** (needs root, hardware or a phone — please try these):
 
