@@ -154,7 +154,22 @@ Tested with a USRP B210 (USB 3, UHD 4.11, into a dummy load, no root, scratch pr
   build, wiring on, 8-frame latency) ran with no exit, 1 underflow, 10 late bursts, no negative transmit
   margins and no stream restarts. Before the memory and shutdown fixes the transceiver died after 10 s to
   4.5 min. The ~120 s-periodic USB stalls seen earlier did not recur in that hour, so they were not
-  root-caused; longer soaks (4 h+) are not done.
+  root-caused.
+- **4-hour soak: not achieved.** Three attempts on a busy workstation (load average 40-58 from VS Code,
+  Node, WindowServer, iPhone Mirroring, Spotlight) each ended in a USB-layer failure, and each one exposed
+  a crash path that is now handled:
+  1. 69 min: a ~1 s USB stall timed out receive (restarted) and then transmit (was fatal). Transmit
+     send timeouts now drop the burst and re-align, up to 5 in a row. OpenBTS then segfaulted in
+     `exit()` (static destructors vs. a reading thread); it now flushes and `_exit`s.
+  2. 42 min: UHD threw `std::runtime_error: recv buffer smaller than vrt packet offset` (truncated USB
+     packet). Receive exceptions are now caught and restart the stream.
+  3. 10 min: `LIBUSB_TRANSFER_ERROR` on receive, then the stream restart's control write failed
+     inside UHD and a UHD destructor threw, so `std::terminate` ran. This cannot be caught in-process.
+  The process fails fast (status 6 or 255); OpenBTS exits and launchd's `KeepAlive` is the recovery.
+  A stale pid file used to block that restart (the pid file was only removed by `atexit`); a pid file
+  whose process is gone is now treated as stale, and the transceiver-exit path removes it.
+  Treat the 1-hour clean run as "quiet host" behaviour and the failures as "busy host + USB errors".
+  For a real cell, use a dedicated Mac, a direct USB 3 port and a short good cable, and rely on launchd.
 
 **Not tested** (needs root, hardware or a phone — please try these):
 

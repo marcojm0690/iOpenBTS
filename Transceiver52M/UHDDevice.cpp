@@ -293,6 +293,7 @@ private:
 	size_t drop_cnt;
 	uhd::time_spec_t prev_ts;
 	int rx_timeouts = 0;
+	int tx_timeouts = 0;
 
 	// OPENBTS_UHD_STATS=1: every 5 s print how far ahead of the newest received packet
 	// the transmit bursts are being handed to UHD (the transmit timing margin).
@@ -822,12 +823,27 @@ int uhd_device::readSamples(short *buf, int len, bool *overrun,
 
 	// Receive samples from the usrp until we have enough
 	while (rx_smpl_buf->avail_smpls(timestamp) < len) {
-		size_t num_smpls = rx_stream->recv(
+		size_t num_smpls = 0;
+		try {
+			num_smpls = rx_stream->recv(
 					(void*)pkt_buf,
 					rx_spp,
 					metadata,
 					0.1,
 					true);
+		} catch (const std::exception &e) {
+			// A USB stall can hand UHD a truncated packet ("recv buffer smaller than
+			// vrt packet offset"). Treat it like a receive timeout: restart the stream.
+			if (++rx_timeouts > 5) {
+				LOG(ALERT) << "UHD: receive failed: " << e.what();
+				LOG(ALERT) << "UHD: Unrecoverable error, exiting...";
+				fflush(NULL);
+				_exit(255);
+			}
+			LOG(ALERT) << "UHD: receive failed (" << e.what() << "), restarting stream (" << rx_timeouts << "/5)";
+			restart(prev_ts);
+			continue;
+		}
 		rx_pkt_cnt++;
 
 		// Check for errors 
@@ -926,12 +942,21 @@ int uhd_device::writeSamples(short *buf, int len, bool *underrun,
 	size_t num_smpls = tx_stream->send(buf, len, metadata);
 
 	if (num_smpls != (unsigned) len) {
-		LOG(ALERT) << "UHD: Device send timed out";
-		LOG(ALERT) << "UHD: Version " << uhd::get_version_string();
-		LOG(ALERT) << "UHD: Unrecoverable error, exiting...";
-		fflush(NULL);
-		_exit(255);
+		// A USB stall of about a second shows up here as well as on the receive
+		// side. Drop this burst and re-align the transmitter; give up only when
+		// the stall does not clear.
+		if (++tx_timeouts > 5) {
+			LOG(ALERT) << "UHD: Device send timed out";
+			LOG(ALERT) << "UHD: Version " << uhd::get_version_string();
+			LOG(ALERT) << "UHD: Unrecoverable error, exiting...";
+			fflush(NULL);
+			_exit(255);
+		}
+		LOG(ALERT) << "UHD: Device send timed out, re-aligning transmitter (" << tx_timeouts << "/5)";
+		aligned = false;
+		return len;
 	}
+	tx_timeouts = 0;
 
 	return num_smpls;
 }

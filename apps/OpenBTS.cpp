@@ -181,7 +181,11 @@ void startTransceiver()
 		int status;
 		waitpid(gTransceiverPid, &status,0);
 		LOG(EMERG) << "Transceiver quit with status " << status << ". Exiting.";
-		exit(2);
+		// Not exit(): static destructors would tear down the config table and sockets
+		// while other threads are still using them (segfault seen after a transceiver exit).
+		fflush(NULL);
+		gSelf.Exit(2);		// _exit skips atexit: remove the pid file ourselves
+		_exit(2);
 	}
 }
 
