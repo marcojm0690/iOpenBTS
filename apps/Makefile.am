@@ -77,9 +77,11 @@ EXTRA_DIST = \
 # /opt/openbts). No Upstart, rsyslog, logrotate or /home/openbts; the services
 # are launchd daemons, installed with their paths filled in.
 LAUNCHD_DIR = /Library/LaunchDaemons
-PLIST_SUBST = sed -e 's|@OPENBTS_ROOT_DIR@|$(OPENBTS_ROOT_DIR)|g' \
-	-e 's|@OPENBTS_LOG_DIR@|$(OPENBTS_LOG_DIR)|g' \
-	-e 's|@PREFIX@|$(prefix)|g'
+UHD_IMAGES_DIR = /opt/homebrew/share/uhd/images
+PLIST_SUBST = sed -e 's|__UHD_IMAGES_DIR__|$(UHD_IMAGES_DIR)|g' \
+	-e 's|__OPENBTS_ROOT_DIR__|$(OPENBTS_ROOT_DIR)|g' \
+	-e 's|__OPENBTS_LOG_DIR__|$(OPENBTS_LOG_DIR)|g' \
+	-e 's|__PREFIX__|$(prefix)|g'
 
 install: OpenBTS OpenBTSCLI
 	mkdir -p "$(DESTDIR)$(OPENBTS_ROOT_DIR)/" "$(DESTDIR)$(OPENBTS_CONFIG_DIR)/" \

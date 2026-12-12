@@ -6,10 +6,10 @@
 	<string>org.openbts.sipauthserve</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@PREFIX@/sbin/sipauthserve</string>
+		<string>__PREFIX__/sbin/sipauthserve</string>
 	</array>
 	<key>WorkingDirectory</key>
-	<string>@OPENBTS_ROOT_DIR@</string>
+	<string>__OPENBTS_ROOT_DIR__</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -17,8 +17,8 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardOutPath</key>
-	<string>@OPENBTS_LOG_DIR@/sipauthserve.out.log</string>
+	<string>__OPENBTS_LOG_DIR__/sipauthserve.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>@OPENBTS_LOG_DIR@/sipauthserve.err.log</string>
+	<string>__OPENBTS_LOG_DIR__/sipauthserve.err.log</string>
 </dict>
 </plist>

@@ -50,6 +50,12 @@ Logs: OpenBTS logs through `syslog`, which macOS keeps in the unified log:
 `sudo gmake install` writes `/Library/LaunchDaemons/org.openbts.{openbts,sipauthserve,smqueue}.plist`
 (templates in `package/macos/`, with the layout filled in).
 
+**FPGA image.** launchd does not read your shell profile. UHD must find the FPGA image that matches
+the board, so the OpenBTS plist sets `UHD_IMAGES_DIR` (default `/opt/homebrew/share/uhd/images`).
+Boards that are not genuine Ettus units need their own bitstream: install with
+`sudo gmake install UHD_IMAGES_DIR=$HOME/.uhd/images` (a make variable survives `sudo`). Without it the
+transceiver fails with `UHD make failed` right after "Loading FPGA image" and launchd restarts it forever.
+
 ```
 sudo launchctl bootstrap system /Library/LaunchDaemons/org.openbts.sipauthserve.plist
 sudo launchctl bootstrap system /Library/LaunchDaemons/org.openbts.smqueue.plist
@@ -171,10 +177,28 @@ Tested with a USRP B210 (USB 3, UHD 4.11, into a dummy load, no root, scratch pr
   Treat the 1-hour clean run as "quiet host" behaviour and the failures as "busy host + USB errors".
   For a real cell, use a dedicated Mac, a direct USB 3 port and a short good cable, and rely on launchd.
 
+**launchd, tested without root.** `gmake install DESTDIR=<scratch>` stages the whole tree and the plists
+pass `plutil -lint`. That check found that the plists were never filled in: `config.status` rewrites every
+`@NAME@` in `Makefile.in`, including the ones inside the `sed` expression, so the substitution was a no-op.
+The templates now use `__NAME__` tokens. The three templates were then run as user LaunchAgents
+(`launchctl bootstrap gui/$UID`, scratch prefix, real B210): the full stack came up in 38 s from a cold
+radio, and a `kill -9` of the transceiver brought OpenBTS back in 6 s (OpenBTS exits, `KeepAlive`
+restarts it, the stale-pid fix lets it start). A normal `bootout` removes the pid file. The system
+LaunchDaemons (`/Library/LaunchDaemons`, `sudo launchctl bootstrap system ...`) use the same settings
+but were not loaded.
+
+**Hardware note.** The board used for testing is not a genuine Ettus B210. It is an Open Source SDR Lab
+Artix-7 clone (EEPROM name `Custom_SDR_B210`) that needs its vendor FPGA bitstream; the stock Ettus
+image fails on it. The receive stalls and USB errors above may be partly the clone's USB/FX3 path, so
+repeat the soak on a genuine B2xx before blaming macOS.
+
+**Subscribers.** `package/macos/add-subscriber.sh IMSI MSISDN [KI]` writes the same two rows as
+NodeManager's "subscribers add" (`--list`, `--remove IMSI`). It was tested on a copy of the database.
+
 **Not tested** (needs root, hardware or a phone — please try these):
 
 - creating the real utun, the `ifconfig`/`route` calls, forwarding and the pf NAT rule;
-- `sudo gmake install`, the launchd plists, `newsyslog`;
+- `sudo gmake install` itself and the system LaunchDaemons, `newsyslog`;
 - timing under real uplink load (no handset was attached);
 - a phone attaching, a call or SMS through `sipauthserve`/`smqueue`;
 

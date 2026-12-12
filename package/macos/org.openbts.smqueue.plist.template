@@ -6,10 +6,10 @@
 	<string>org.openbts.smqueue</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@PREFIX@/sbin/smqueue</string>
+		<string>__PREFIX__/sbin/smqueue</string>
 	</array>
 	<key>WorkingDirectory</key>
-	<string>@OPENBTS_ROOT_DIR@</string>
+	<string>__OPENBTS_ROOT_DIR__</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -17,8 +17,8 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardOutPath</key>
-	<string>@OPENBTS_LOG_DIR@/smqueue.out.log</string>
+	<string>__OPENBTS_LOG_DIR__/smqueue.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>@OPENBTS_LOG_DIR@/smqueue.err.log</string>
+	<string>__OPENBTS_LOG_DIR__/smqueue.err.log</string>
 </dict>
 </plist>

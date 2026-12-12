@@ -6,11 +6,19 @@
 	<string>org.openbts.openbts</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@OPENBTS_ROOT_DIR@/OpenBTS</string>
+		<string>__OPENBTS_ROOT_DIR__/OpenBTS</string>
 	</array>
 	<!-- OpenBTS starts ./transceiver, so it must run from the install directory. -->
 	<key>WorkingDirectory</key>
-	<string>@OPENBTS_ROOT_DIR@</string>
+	<string>__OPENBTS_ROOT_DIR__</string>
+	<!-- launchd does not read ~/.zshrc. UHD must find the FPGA image that matches the board
+	     (clone boards need their vendor bitstream, not the stock Ettus one); the transceiver
+	     inherits this. Override at install time: gmake install UHD_IMAGES_DIR=$HOME/.uhd/images -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>UHD_IMAGES_DIR</key>
+		<string>__UHD_IMAGES_DIR__</string>
+	</dict>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -20,8 +28,8 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardOutPath</key>
-	<string>@OPENBTS_LOG_DIR@/OpenBTS.out.log</string>
+	<string>__OPENBTS_LOG_DIR__/OpenBTS.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>@OPENBTS_LOG_DIR@/OpenBTS.err.log</string>
+	<string>__OPENBTS_LOG_DIR__/OpenBTS.err.log</string>
 </dict>
 </plist>
