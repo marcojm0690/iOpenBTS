@@ -63,6 +63,139 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/org.openbts.openbts.plist
 launchctl print system/org.openbts.openbts
 ```
 
+## Web UI (no root)
+
+`package/macos/ui/install-ui.sh` copies the built cell into `~/openbts` and creates
+`~/Applications/OpenBTS.app`. It needs `brew install freeswitch` for calls (Homebrew has no Asterisk).
+The app opens a page on `127.0.0.1:8765` that starts and stops the four daemons, restarts them as launchd would, and shows process state, noise level, USB stalls, the log and
+the phones that contacted the cell; it also sets the cell name (`GSM.Identity.ShortName`), which a phone
+receives when it registers. Start transmits at once, without asking. It needs the two daemons built in `deps/`. Mobile data needs the small root helper
+described under GPRS below; without it the cell runs with GPRS off.
+
+A phone is accepted only after **Allow** on its row (it writes the subscriber under the number you give);
+others are refused with "PLMN not allowed". Allowed phones can text each other through `smqueue`, call
+each other through FreeSWITCH, and dial 600 for an echo test. Closing the tab leaves the cell running; "Stop cell and quit" ends both.
+
+A dummy load or its cabling can still leak enough for a nearby phone to try to register. The page lists
+it as "other network"; treat that as a shielding fault.
+
+The Mac is kept from idle sleep (`caffeinate -i`) while the cell is on; closing the lid still
+sleeps it. FreeSWITCH shows "starting" until its SIP profile is up, seen 11 to 74 s after start.
+
+## Texts
+
+Fixed in the `smqueue` fork (`deps/smqueue`):
+
+- macOS let the IPv6 socket claim the IPv4 port too, so the IPv4 bind failed and no reply or delivery
+  could be sent to `127.0.0.1`: every text failed. The IPv6 socket is now `IPV6_V6ONLY`.
+- The e-mail and HTTP gateways built shell commands from text sent by a phone, so a crafted text ran
+  commands on the Mac. Both are removed; `SMS.HTTPGateway.*` and the "address@host message" form do nothing.
+- UCS-2 texts (accents, other scripts, emoji) decode to UTF-8. A user-data header longer than the
+  message is now refused instead of underflowing.
+
+Tested offline with a script standing in for OpenBTS on IPv4: plain, UCS-2 and multi-part texts from
+one subscriber to another arrive with the same coding and bytes, and a shell-style text runs nothing.
+The previous binary fails the same test. **Not yet tested with a phone.**
+
+`smqueue` and `sipauthserve` listen on all interfaces, not just loopback.
+
+## Outside calls (SIP trunk)
+
+The cell cannot join another operator itself; calls leave through a prepaid SIP-trunk account that
+registers from the Mac (no port-forward). Fill in the **Outside line** form on the web page: provider
+server, user, password, your provider number, TLS or not. The page writes `~/openbts/etc/OpenBTS/outside.json`
+(0600; the password is never sent back to the page) and a second FreeSWITCH profile, `trunk` on port 5080,
+with one registering gateway, `outside`. Logic and dialplan are in `package/macos/ui/outside.py`.
+
+Rules, enforced in the generated dialplan:
+
+- a phone calls out only after its **Outside calls** box is ticked; 8 digits (2-8 first) go out as `+506...`;
+  `+`/`00` numbers (other countries) only when "Allow other countries" is on, off by default;
+- emergency and short numbers, and premium prefixes (1900, 1976, 506900, 4470, 449, 88x, 979, ...), never
+  reach the trunk; caller ID is forced to your provider number;
+- one outside call at a time (`limit hash`), 30 minutes at most;
+- the trunk offers the provider G.711 and the phone GSM/AMR (FreeSWITCH otherwise offers the trunk the
+  phone's GSM);
+- an incoming call to your number (or the registered user name) rings the one phone chosen on the page;
+  the incoming context can only reach that phone, never the gateway, so the Mac cannot be used as a relay.
+  A removed phone's permission and ring choice go with it, so a later phone with the same number does not inherit them.
+
+Saving the form replaces the gateway in place; only a change of the profile itself (address, TLS) stops and
+starts the profile, which ends a call in progress. FreeSWITCH now writes its own rotated log to
+`~/openbts/freeswitch/log/` (started with `-nc` it prints nothing).
+
+Tested offline, no radio (`package/macos/ui/test_outside.py`, 30 unit tests; `test_trunk.py`, three
+FreeSWITCH instances on loopback standing in for OpenBTS, the cell's real generated config, and a provider
+with digest authentication): registration, outbound and inbound calls with audio both ways and the codecs
+above, every refusal above reaching the fake provider zero times, the time limit, wrong user then corrected
+details, permissions through phone removal and number reuse, line off, no password in status or on disk
+outside `outside.json` and the 0600 FreeSWITCH config. Not tested: TLS to a real provider, any real provider,
+a call from a phone. Found on the way: FreeSWITCH does not apply a change if it answers slowly, and a
+profile restart sent while the previous one is finishing is dropped; both are handled.
+
+## Texts to other networks (SMS provider)
+
+Texts to a number that is not a phone on the cell go to `package/macos/ui/sms_gateway.py`, which the
+UI server runs on `127.0.0.1:5065`. The UI sets `SIP.GlobalRelay.IP/Port/ContentType` in `smqueue.db`
+(`127.0.0.1`, 5065, `text/plain`) each time it starts the cell, so smqueue hands over every text it cannot
+deliver locally. The gateway checks it and calls the provider's HTTPS API with Python's own HTTP client
+(never a shell; redirects are not followed, so the login goes only where it was sent). Only Twilio is
+written; another provider is another small class with `send()` and `fetch_inbound()`. The Twilio request
+shapes come from its documentation and were **not** run against the real service.
+
+Answers to smqueue: 200 sent; 403/404/413/400 refused (smqueue texts the reason back to the sender);
+503 provider unreachable (smqueue tries again later; nothing is counted). Rules: the **Texts on** switch and
+the per-phone **Outside texts** box; 8 national digits or `+`/`00` numbers only; other countries off by
+default; premium prefixes blocked; at most 20 (adjustable, 1 to 200) texts per phone per day and 100 in all;
+480 characters; a repeated request from smqueue is sent once. Incoming texts to your provider number are
+polled every 30 s and handed to smqueue from the gateway's own port (which is how smqueue knows they came
+from the relay) for the one phone chosen on the page; only texts newer than the moment the line was turned
+on, at most 200 a day, from numbers that start with `+`. Replies from other people therefore arrive on that
+one phone. The token is stored in `~/openbts/etc/OpenBTS/sms.json` (0600) and never sent back to the page.
+
+Also fixed in the `smqueue` fork: the text sent back to a sender whose message was refused named the
+destination with garbage bytes; the name is now copied before use.
+
+Tested offline: `test_sms_gateway.py` (30 tests: gateway on loopback ports, a fake HTTPS provider with a
+self-signed certificate, a fake smqueue; five deliberate breakages each make a test fail) and
+`test_sms_e2e.py` (the real smqueue binary, the UI's own relay setup, the gateway, a fake provider and a stand-in
+for OpenBTS: a ticked phone's text with accents reaches the provider; an unticked phone, another country and a
+disabled gateway each get a reason text and reach nothing; a phone-to-phone text does not touch the gateway;
+a text to our number reaches the chosen phone). Not tested: the real Twilio, a phone, a long-running poll.
+
+## Voicemail, codes and cell broadcast
+
+All three are generated by the web UI (`package/macos/ui/voicemail.py`, `ussd.py`, `openbts_ui.py`).
+
+- **Voicemail.** FreeSWITCH loads `mod_voicemail`, `mod_sndfile` and `mod_say_en`. A phone that is busy, off,
+  or does not answer within 25 s sends the caller to its mailbox (mailbox name = the phone's number, one per
+  subscriber). A phone dials `700` to hear its own messages; no password is asked, and the dialplan only opens
+  the mailbox of the number that called. Needs Homebrew's English prompts
+  (`/opt/homebrew/opt/freeswitch/share/freeswitch/sounds`); without them the cell works as before, with no
+  mailbox. The language files are reached through a `conf/lang` link to Homebrew's `etc/freeswitch/lang`.
+  FreeSWITCH's preprocessor swallows the whole line that holds an `X-PRE-PROCESS include`, so the
+  `<section name="languages">` tags must sit on their own lines (they did not, at first: "Open of languages
+  and phrases failed").
+  There is **no message-waiting notice**: the phone is not told a message arrived, the user has to dial 700.
+- **USSD.** `SIP.Proxy.USSD` is set to `127.0.0.1:5066` when the cell starts; the UI runs a small SIP responder
+  there. `*100#` answers with the phone's number, `*101#` with the cell's name and size, anything else with a
+  short help line. OpenBTS passes no follow-up input, so there are no menus. Anything the phone sends is
+  only looked up, never executed.
+- **Cell broadcast.** `Control.SMSCB.Table` is set to an SQLite file under `var/run/openbts` when the
+  "Broadcast" box is ticked (a cell restart is needed; it takes one signalling channel). The page sends with
+  `cbs add -gs 1 -code N "text"` (OpenBTS' parser drops the text if more options are given), after
+  `cbs clear`; text is limited to letters, digits and `. , : ! ? -`, 180 characters. Phones show it only when
+  their cell broadcast setting is on.
+
+**Tested:** voicemail through three FreeSWITCH instances on loopback (`test_trunk.py ... voicemail`: caller to a
+busy and to a silent phone reaches the mailbox, a message is kept, `700` plays, only own mailbox, refused for
+unknown callers); the USSD responder and generated XML (`test_ussd.py`, 14 tests); broadcast against a real
+OpenBTS in file-sink mode (no radio): list, replace, refusal of hostile text.
+**Not tested:** the USSD exchange between a real OpenBTS and the responder (the design follows
+`SIP/SIPDialog.cpp`: the answer travels in a BYE); a phone showing a broadcast; voicemail audio over the air.
+On a heavily loaded Mac FreeSWITCH runs several times slower than real time, so the greeting can take minutes in
+the harness; at normal load it lasts about 15 s.
+
 ## GPRS
 
 `SGSNGGSN/iputils.cpp` creates a `utunN` interface (kernel control socket, root required), gives it
@@ -71,7 +204,42 @@ a placeholder point-to-point address from TEST-NET-1 and routes the MS subnet to
 family; `ip_tun_read`/`ip_tun_write` add and strip it and drop non-IPv4 packets (the kernel sends IPv6
 neighbour discovery to any new interface). `GGSN.TunName` is ignored — the kernel picks the unit.
 
-To reach the internet, load the pf anchor (`apps/pf.openbts.conf`, installed into the config dir) as
+### Mobile data without running the cell as root (web UI)
+
+`package/macos/net/openbts-net.c` is a small root helper. `install-net.sh` (run as yourself; it uses `sudo`
+for the root steps and `--uninstall` removes it) builds it, installs it as
+`/Library/PrivilegedHelperTools/org.openbts.net` and adds a LaunchDaemon. launchd owns the socket
+`/var/run/org.openbts.net.sock` (mode 0600, owned by the installing user) and starts the helper only when
+the cell connects. For one connection the helper checks the request is exactly `OPEN 192.168.99.0/24`, makes a
+utun, routes that subnet to it, turns on forwarding, loads NAT and blocking rules into the pf anchor
+`com.apple/openbts` (so `/etc/pf.conf` is not edited) and passes the open utun to the cell over the socket
+(`SCM_RIGHTS`). When the cell closes the connection or dies, the helper flushes the anchor, releases pf,
+removes the route, closes the utun and restores forwarding, then exits. `iputils.cpp` `ip_tun_open` tries the
+helper first when it is not root (or when `OPENBTS_NET_SOCKET` is set) and falls back to the old root path.
+The pf rules stop phones reaching private ranges, link-local, loopback or any address the Mac itself has, and
+anything spoofing another source. The web page's "Mobile data" switch sets `GPRS.Enable=1`,
+`GGSN.Firewall.Enable=2` and `GGSN.DNS=1.1.1.1 8.8.8.8` at cell start, only if the helper's socket exists.
+
+Found on the way: `miniggsn.cpp` kept `GGSN.Firewall.Enable` in a `bool`, so level 2 (block private ranges)
+behaved as level 1.
+
+Tested without root: the helper's rules and refusals (`package/macos/net/test_net.py`: `--plan`, pf syntax via
+`pfctl -n`, a bad request, a hostile interface name, an owner-only socket), the switch in the UI
+(`test_data.py`), and a real OpenBTS in file-sink mode taking a utun descriptor from a stand-in helper over
+the socket. **Not tested (needs root, which I cannot use):** creating the utun, the route, forwarding, loading the
+pf rules, the NAT itself, the cleanup, and a phone browsing.
+
+Found on the first real run: launchd binds its socket in a private directory (`/var/run/com.apple.launchd.*/`)
+and `getsockname` reports that path, so the helper could not stat it to find the owner, exited, and was restarted
+every 10 s without ever answering the cell (`helper_tun_open: openbts-net did not answer`). In launchd mode the
+helper now checks the fixed public path `/var/run/org.openbts.net.sock` instead (it must be a socket with no
+group/other access). Reproduced with a throwaway user LaunchAgent; the fixed helper under the system launchd
+is not yet confirmed. First run: install,
+tick "Mobile data", start the cell, and from the phone open a page; on the Mac check
+`sudo pfctl -a com.apple/openbts -s rules`, `-s nat`, `sysctl net.inet.ip.forwarding`, and that all of it is gone
+after "Stop cell".
+
+To reach the internet the old way, load the pf anchor (`apps/pf.openbts.conf`, installed into the config dir) as
 described in its header, including the one-time `nat-anchor "com.openbts"` line in `/etc/pf.conf`.
 
 ## Real-time behaviour
