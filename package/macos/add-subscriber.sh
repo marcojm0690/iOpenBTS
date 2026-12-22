@@ -31,7 +31,7 @@ case "${1:-}" in
 	--remove)
 		imsi=${2:-}
 		[[ $imsi =~ ^[0-9]{14,15}$ ]] || { echo "usage: $0 --remove IMSI" >&2; exit 2; }
-		sqlite3 "$DB" "delete from sip_buddies where username='$imsi'; delete from dialdata_table where dial='$imsi';"
+		sqlite3 "$DB" "delete from sip_buddies where username in ('IMSI$imsi','$imsi'); delete from dialdata_table where dial in ('IMSI$imsi','$imsi');"
 		echo "removed $imsi"; exit 0 ;;
 esac
 
@@ -40,15 +40,16 @@ imsi=${1:-}; msisdn=${2:-}; ki=${3:-}
 [[ $msisdn =~ ^[0-9]{3,15}$ ]]  || { echo "MSISDN must be 3-15 digits" >&2; exit 2; }
 [[ -z $ki || $ki =~ ^[0-9A-Fa-f]{32}$ ]] || { echo "KI must be 32 hex digits" >&2; exit 2; }
 
-# Same rows NodeManager's "subscribers add" writes. Inputs are validated above, so
-# interpolating them is safe.
+# sipauthserve and smqueue look subscribers up as "IMSI<digits>"; without the prefix
+# the phone is rejected as unknown. Inputs are validated above, so interpolating
+# them is safe. The bare form is deleted too: earlier versions of this script wrote it.
 sqlite3 "$DB" <<SQL
 begin;
-delete from sip_buddies where username='$imsi';
-delete from dialdata_table where dial='$imsi';
+delete from sip_buddies where username in ('IMSI$imsi','$imsi');
+delete from dialdata_table where dial in ('IMSI$imsi','$imsi');
 insert into sip_buddies (username, name, callerid, ki, host, allow, ipaddr)
-	values ('$imsi', '$imsi', '$msisdn', '$ki', 'dynamic', 'gsm', '127.0.0.1');
-insert into dialdata_table (dial, exten) values ('$imsi', '$msisdn');
+	values ('IMSI$imsi', 'IMSI$imsi', '$msisdn', '$ki', 'dynamic', 'gsm', '127.0.0.1');
+insert into dialdata_table (dial, exten) values ('IMSI$imsi', '$msisdn');
 commit;
 SQL
 echo "provisioned IMSI $imsi as number $msisdn$([ -n "$ki" ] && echo ' (with Ki)')"
