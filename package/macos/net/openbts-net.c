@@ -45,6 +45,7 @@
 
 #define SUBNET      "192.168.99.0/24"
 #define REQUEST     "OPEN " SUBNET "\n"
+#define PUBLIC_SOCKET "/var/run/org.openbts.net.sock"
 #define ANCHOR      "com.apple/openbts"
 #define PF_FILE     "/var/run/org.openbts.net.pf"
 #define SOCKET_NAME "Listeners"
@@ -414,11 +415,20 @@ static int launchd_socket(void)
 	return fd;
 }
 
-static uid_t socket_owner(int listener)
+/* Who may use the socket: whoever owns it on disk.  For a socket we bound ourselves (--listen) its
+ * own name says where that is.  launchd binds in a private directory and reports that path instead
+ * of the one in the plist, so in launchd mode look at the fixed public path, which sits in a
+ * directory only root can change. */
+static uid_t socket_owner(int listener, int launchd_mode)
 {
+	struct stat st;
+	if (launchd_mode) {
+		if (lstat(PUBLIC_SOCKET, &st) < 0 || !S_ISSOCK(st.st_mode) || (st.st_mode & 077) != 0) return (uid_t) -1;
+		return st.st_uid;
+	}
 	struct sockaddr_un sa;
 	socklen_t len = sizeof(sa);
-	struct stat st;
+	memset(&sa, 0, sizeof(sa));
 	if (getsockname(listener, (struct sockaddr *) &sa, &len) < 0 || stat(sa.sun_path, &st) < 0) return (uid_t) -1;
 	return st.st_uid;
 }
@@ -457,7 +467,7 @@ int main(int argc, char **argv)
 	else { fprintf(stderr, "usage: openbts-net   (started by launchd)\n"); return 2; }
 	if (listener < 0) { say("no socket to listen on"); return 1; }
 
-	uid_t owner = socket_owner(listener);
+	uid_t owner = socket_owner(listener, argc == 1);
 	if (owner == (uid_t) -1) { say("cannot tell who owns the socket"); return 1; }
 
 	/* one connection at a time; leave when it is over so nothing stays running as root */
