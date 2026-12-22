@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBTS</title>
+<style>
+  :root { color-scheme: light dark; --card: #fff; --bg: #f2f2f4; --ink: #1d1d1f; --dim: #6e6e73;
+          --line: #d9d9de; --ok: #23a047; --bad: #d63b30; --idle: #a1a1a6; --warn: #b86e00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --card: #232326; --bg: #161618; --ink: #f2f2f4; --dim: #9a9aa0; --line: #38383c; --warn: #e3a23c; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 26px; margin: 0; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 8px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 14px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 8px 20px; cursor: pointer;
+           background: var(--line); color: var(--ink); }
+  button.go { background: var(--ok); color: #fff; }
+  button.stop { background: var(--bad); color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--idle); }
+  .dot.ok { background: var(--ok); }
+  .dot.bad { background: var(--bad); }
+  .dim { color: var(--dim); }
+  input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+          border-radius: 8px; padding: 7px 10px; }
+  .phone { margin-top: 8px; }
+  pre { margin: 0; font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  #log { max-height: 280px; overflow: auto; }
+  #headline { font-size: 18px; font-weight: 600; margin: 4px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>OpenBTS</h1>
+  <p id="headline">Connecting…</p>
+  <div id="message" class="dim"></div>
+
+  <section>
+    <div class="row">
+      <button id="start" class="go" disabled>Start cell</button>
+      <button id="stop" class="stop" disabled>Stop cell</button>
+      <span id="error" class="dim"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Status</h2>
+    <div class="row" id="lights"></div>
+  </section>
+
+  <section>
+    <h2>Cell</h2>
+    <form id="rename" class="row">
+      <label for="name">Cell name</label>
+      <input id="name" maxlength="16" pattern="[0-9A-Za-z]+" title="Letters and digits, no spaces" required autocomplete="off">
+      <button id="save">Save</button>
+      <span id="saved" class="dim"></span>
+    </form>
+    <p id="cell" class="dim">–</p>
+    <pre id="cli"></pre>
+  </section>
+
+  <section>
+    <h2>Phones</h2>
+    <p class="dim">A phone appears here when it tries the cell. Dial *#06# on yours, find the same last
+      digits below, give it a number and press Allow. Then pick the network again on the phone.
+      Dial 600 for an echo test.</p>
+    <div id="phones"></div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+
+  <p class="dim">Closing this tab leaves the cell running.
+    <button id="quit">Stop cell and quit</button></p>
+</main>
+<script>
+const token = "__TOKEN__";
+const $ = id => document.getElementById(id);
+let state = null, busy = false, quit = false, editing = false;
+
+function light(name, ok, detail, bad) {
+  const span = document.createElement("span");
+  const dot = document.createElement("span");
+  dot.className = "dot" + (ok ? " ok" : bad ? " bad" : "");
+  span.append(dot, name + (detail ? " " : ""));
+  if (detail) {
+    const small = document.createElement("span");
+    small.className = "dim";
+    small.textContent = detail;
+    span.append(small);
+  }
+  return span;
+}
+
+function buttons() {
+  const running = state && (state.running || state.wanted);
+  $("start").disabled = busy || quit || !state || running || !state.radio;
+  $("stop").disabled = busy || quit || !running;
+}
+
+// Rows are kept between refreshes, so a number being typed is not wiped.
+const rows = new Map();
+function renderPhones(list) {
+  for (const [id, row] of rows)
+    if (!list.some(p => p.id === id)) { row.form.remove(); rows.delete(id); }
+  for (const p of list) {
+    let row = rows.get(p.id);
+    if (!row) {
+      const form = document.createElement("form");
+      const label = document.createElement("span");
+      const number = document.createElement("input");
+      const button = document.createElement("button");
+      form.className = "row phone";
+      number.placeholder = "2001";
+      number.size = 6;
+      number.maxLength = 4;
+      form.append(label, number, button);
+      form.onsubmit = e => {
+        e.preventDefault();
+        if (row.number) post("/api/remove", {phone: p.id});
+        else post("/api/allow", {phone: p.id, number: number.value});
+      };
+      row = {form, label, field: number, button};
+      rows.set(p.id, row);
+      $("phones").append(form);
+    }
+    row.number = p.number;
+    row.label.textContent = `IMEI …${p.imei} · SIM ${p.foreign ? p.imsi : "test"} · first seen ${p.last}`
+      + (p.number ? ` · allowed as ${p.number}` : "");
+    row.field.hidden = !!p.number;
+    row.button.textContent = p.number ? "Remove" : "Allow";
+  }
+}
+
+function render() {
+  const s = state;
+  const up = s.daemons.filter(d => d.pid).length;
+  const onAir = up === s.daemons.length && s.cli.uptime;
+  const callsReady = !s.daemons.some(d => d.starting);
+  $("headline").textContent = s.radio_off ? "The radio did not start. Stop the cell and start it again."
+    : onAir ? (callsReady ? "The cell is on air" : "The cell is on air. Calls are not ready yet.")
+    : s.wanted || up ? "Starting… (the radio takes about 40 seconds)"
+    : s.radio ? "Stopped. Radio connected." : "Stopped. No radio found on USB.";
+
+  const notes = [];
+  if (s.message) notes.push(s.message);
+  if (s.foreign.length) notes.push("Started outside this app: " + s.foreign.join(", "));
+  $("message").textContent = notes.join(" · ");
+
+  $("lights").replaceChildren(
+    light("Radio", s.radio, "", true),
+    ...s.daemons.map(d => d.starting
+      ? light(d.name, false, "starting, calls not ready yet", false)
+      : light(d.name, d.pid, d.up || "", s.wanted)));
+
+  const c = s.config, arfcn = Number(c["GSM.Radio.C0"]);
+  let freq = "";
+  if (c["GSM.Radio.Band"] === "900" && arfcn >= 0 && arfcn <= 124)
+    freq = " (" + (935 + 0.2 * arfcn).toFixed(1) + " MHz downlink)";
+  if (!editing) $("name").value = c["GSM.Identity.ShortName"] || "";
+  $("cell").textContent = c["GSM.Identity.MCC"]
+    ? `MCC ${c["GSM.Identity.MCC"]} MNC ${c["GSM.Identity.MNC"]}`
+      + ` · GSM ${c["GSM.Radio.Band"]} · ARFCN ${c["GSM.Radio.C0"]}${freq}`
+    : "Not configured";
+
+  const lines = [];
+  if (s.cli.uptime) lines.push(s.cli.uptime);
+  if (s.cli.noise) lines.push(s.cli.noise);
+  renderPhones(s.phones);
+  if (s.wanted || up)
+    lines.push(`\nUSB stalls recovered: receive ${s.stalls.rx}, transmit ${s.stalls.tx} · restarts: ${s.exits}`);
+  $("cli").textContent = lines.join("\n");
+
+  const log = $("log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+  log.textContent = s.log.join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  buttons();
+}
+
+async function refresh() {
+  if (quit) return;
+  try {
+    const r = await fetch("/api/status");
+    state = await r.json();
+    render();
+  } catch (e) {
+    state = null;
+    $("headline").textContent = "The UI server is not running. Open OpenBTS.app again, then reload.";
+    buttons();
+  }
+}
+
+async function post(path, body) {
+  busy = true; buttons();
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"X-Token": token}, body: JSON.stringify(body || {})});
+    const error = r.ok ? "" : (await r.json()).error;
+    const note = $(path === "/api/name" ? "saved" : "error");
+    note.textContent = error || (path === "/api/name" ? "Saved." : "");
+    if (!error && path === "/api/name") editing = false;
+    if (!error && path === "/api/quit") {
+      quit = true;
+      $("headline").textContent = "Cell stopped and UI closed. You can close this tab.";
+    }
+  } catch (e) {
+    $(path === "/api/name" ? "saved" : "error").textContent = "The UI server did not answer.";
+  }
+  busy = false; buttons();
+  refresh();
+}
+
+$("start").onclick = () => post("/api/start");
+$("stop").onclick = () => post("/api/stop");
+$("quit").onclick = () => post("/api/quit");
+$("name").oninput = () => { editing = true; $("saved").textContent = ""; };
+$("rename").onsubmit = e => { e.preventDefault(); post("/api/name", {name: $("name").value}); };
+
+async function loop() { await refresh(); setTimeout(loop, 3000); }
+loop();
+</script>
+</body>
+</html>
