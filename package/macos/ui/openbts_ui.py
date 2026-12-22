@@ -30,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import outside      # noqa: E402  the outside line (SIP provider), next to this file
 import sms_gateway  # noqa: E402  texts to and from other networks, next to this file
+import ussd         # noqa: E402  *100# and *101#, answered by the cell
+import voicemail    # noqa: E402  mailboxes, and 700 to listen
 
 PREFIX = os.environ.get("PREFIX") or os.path.dirname(HERE)
 PORT = int(os.environ.get("OPENBTS_UI_PORT", "8765"))
@@ -56,6 +58,10 @@ SMS_FILE = os.path.join(CONFIG_DIR, "sms.json")
 SMS_STATE = os.path.join(CONFIG_DIR, "sms-state.json")
 SMQUEUE_DB = os.path.join(CONFIG_DIR, "smqueue.db")
 gateway = None
+responder = None
+# Cell broadcast: a message shown on every phone that has it switched on. Needs a restart to start.
+BROADCAST_FILE = os.path.join(CONFIG_DIR, "broadcast.json")
+BROADCAST_DB = os.path.join(PREFIX, "var", "run", "openbts", "SMSCB.db")
 
 # name, binary, environment variable that selects its config database
 DAEMONS = [
@@ -174,6 +180,7 @@ class Cell:
                 raise RuntimeError("Not installed: %s (run install-ui.sh)" % missing[0])
             write_switch_config()
             point_smqueue_at_gateway()
+            prepare_cell_extras()
             if not radio_connected():
                 raise RuntimeError("No radio found on USB.")
             os.makedirs(LOG_DIR, exist_ok=True)
@@ -351,13 +358,20 @@ def switch_dialplan(numbers):
           <action application="echo"/>
         </condition>
       </extension>""" % ECHO_NUMBER)
+    if voicemail.available():
+        xml.append(voicemail.check_extensions(numbers))
     for imsi, number in numbers.items():
+        if voicemail.available():   # a phone that does not answer, is busy or is off takes a message
+            before, after = voicemail.before_bridge(), voicemail.after_failed_bridge(number)
+        else:
+            before, after = '          <action application="set" data="hangup_after_bridge=true"/>', ""
         xml.append("""      <extension name="to-%s">
         <condition field="destination_number" expression="^%s$">
-          <action application="set" data="hangup_after_bridge=true"/>
+%s
           <action application="bridge" data="sofia/openbts/IMSI%s@%s"/>
+%s
         </condition>
-      </extension>""" % (imsi, number, imsi, BTS_SIP))
+      </extension>""" % (imsi, number, before, imsi, BTS_SIP, after))
     # After the local numbers, so a number on the cell never goes outside.
     xml.append(outside.outgoing_extensions(outside.load(OUTSIDE_FILE), numbers))
     return "\n".join(x for x in xml if x)
@@ -405,11 +419,13 @@ def write_switch_config():
     trunk_wanted = trunk_profile
     modules = "".join('<load module="mod_%s"/>' % m for m in (
         "console", "logfile", "event_socket", "sofia", "commands", "dptools", "dialplan_xml",
-        "spandsp", "amr", "tone_stream", "hash"))
+        "spandsp", "amr", "tone_stream", "hash") + (voicemail.MODULES if voicemail.available() else ()))
+    mail = voicemail.available()
     # Started with -nc, FreeSWITCH prints nothing: keep a log of its own, small and rotated.
     logfile = os.path.join(SWITCH_DIR, "log", "freeswitch.log")
     text = """<?xml version="1.0"?>
 <document type="freeswitch/xml">
+  %s
   <section name="configuration">
     <configuration name="switch.conf"><settings>
       <param name="max-sessions" value="32"/>
@@ -439,6 +455,7 @@ def write_switch_config():
       <param name="inbound-codec-prefs" value="GSM,AMR,PCMU"/>
       <param name="outbound-codec-prefs" value="GSM,AMR,PCMU"/>
     </settings></profile>%s</profiles></configuration>
+    %s
   </section>
   <section name="dialplan">
     <context name="openbts">
@@ -446,9 +463,14 @@ def write_switch_config():
     </context>
 %s
   </section>
+  %s
+  %s
 </document>
-""" % (modules, logfile, SWITCH_CONTROL_PORT, esl_password(), trunk_profile, switch_dialplan(numbers),
-           trunk_context)
+""" % (voicemail.variables_xml() if mail else "", modules, logfile, SWITCH_CONTROL_PORT, esl_password(),
+           trunk_profile, voicemail.profile_xml() if mail else "", switch_dialplan(numbers), trunk_context,
+           voicemail.languages_xml() if mail else "", voicemail.directory_xml(numbers) if mail else "")
+    if mail:
+        voicemail.link_languages(os.path.join(SWITCH_DIR, "conf"))
     path = os.path.join(SWITCH_DIR, "conf", "freeswitch.xml")
     fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -602,6 +624,85 @@ def outside_phone(number, flag):
     outside.save(OUTSIDE_FILE, line)
     write_switch_config()   # the dialplan only: the trunk keeps running
     reload_switch()
+
+
+def set_cell_config(key, value):
+    """A key in OpenBTS' config database. For use while OpenBTS is not running: it reads them as it starts."""
+    try:
+        db = sqlite3.connect("file:%s?mode=rw" % os.path.join(CONFIG_DIR, "OpenBTS.db"), uri=True, timeout=5)
+        try:
+            with db:
+                if db.execute("update config set valuestring=? where keystring=?", (value, key)).rowcount == 0:
+                    db.execute("insert into config (keystring, valuestring) values (?, ?)", (key, value))
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        raise RuntimeError("Could not set %s: %s" % (key, e))
+
+
+def prepare_cell_extras():
+    """Before OpenBTS starts: send USSD codes to the responder, and switch the broadcast channel on
+    or off. Both are read only at start."""
+    set_cell_config("SIP.Proxy.USSD", "%s:%d" % (ussd.HOST, ussd.PORT))
+    os.makedirs(os.path.dirname(BROADCAST_DB), exist_ok=True)
+    set_cell_config("Control.SMSCB.Table", BROADCAST_DB if load_broadcast()["enabled"] else "")
+
+
+def load_broadcast():
+    try:
+        with open(BROADCAST_FILE, encoding="utf-8") as f:
+            return {"enabled": json.load(f).get("enabled") is True}
+    except (OSError, ValueError, AttributeError):
+        return {"enabled": False}
+
+
+def change_broadcast(form):
+    """Switch the broadcast channel on or off. It takes one of the cell's signalling channels, so
+    it is off unless asked for, and the cell must restart for it to change."""
+    if not isinstance(form.get("enabled"), bool):
+        raise RuntimeError("Invalid request.")
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(BROADCAST_FILE, "w", encoding="utf-8") as f:
+        json.dump({"enabled": form["enabled"]}, f)
+
+
+BROADCAST_TEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,:!?-]{0,179}")
+
+
+def broadcast_active():
+    """Whether the running OpenBTS has the broadcast channel (it was set when it started)."""
+    reply = cli("config Control.SMSCB.Table")
+    return bool(reply) and BROADCAST_DB in reply
+
+
+def send_broadcast(text):
+    """Show `text` on every phone that receives cell broadcast, replacing any earlier message."""
+    if not isinstance(text, str) or not BROADCAST_TEXT.fullmatch(text.strip()):
+        raise RuntimeError("The message may have letters, digits, spaces and . , : ! ? - only, up to 180 characters.")
+    if "OpenBTS" not in survey()[0]:
+        raise RuntimeError("Start the cell first.")
+    if not broadcast_active():
+        raise RuntimeError("Broadcast is off in the running cell. Switch it on, then stop and start the cell.")
+    cli("cbs clear")
+    code = int(time.time()) % 1000 + 1      # a new code makes phones show it again
+    # Not more options than this: with -un and -id as well, OpenBTS' parser loses the text.
+    reply = cli('cbs add -gs 1 -code %d "%s"' % (code, text.strip()))
+    if not reply or "successfully" not in reply:
+        raise RuntimeError("OpenBTS did not take the message: %s" % (reply or "no answer"))
+
+
+def stop_broadcast():
+    if cli("cbs clear") is None:
+        raise RuntimeError("OpenBTS is not running.")
+
+
+def broadcast_status(running):
+    shown = {"enabled": load_broadcast()["enabled"], "active": False, "message": ""}
+    if running:
+        shown["active"] = broadcast_active()
+        if shown["active"]:
+            shown["message"] = (cli("cbs list") or "")[-400:]
+    return shown
 
 
 def point_smqueue_at_gateway():
@@ -768,6 +869,9 @@ def status(cell):
     return {
         "outside": dict(outside.public(line), state=outside_state() if ready else None,
                         numbers=sorted(set(subscribers().values()))),
+        "broadcast": broadcast_status(running),
+        "ussd": {"state": responder.error if responder and responder.error else "ok"},
+        "voicemail": voicemail.available(),
         "sms": dict(sms_gateway.public(sms_gateway.load(SMS_FILE)),
                     **(gateway.status() if gateway else {"state": "not running", "sent_today": {}})),
         "radio": radio_connected(),
@@ -786,9 +890,17 @@ def status(cell):
     }
 
 
+def cell_info():
+    """What *101# says about the cell."""
+    return {"name": config_values().get("GSM.Identity.ShortName", ""), "phones": len(subscribers())}
+
+
 def serve():
-    global gateway
+    global gateway, responder
     cell = Cell()
+    responder = ussd.Responder(subscribers, cell_info)
+    if not responder.start():
+        print(responder.error, flush=True)
     gateway = sms_gateway.Gateway(SMS_FILE, SMS_STATE, subscribers)
     if not gateway.start():
         print(gateway.listen_error, flush=True)
@@ -848,6 +960,12 @@ def serve():
                     change_sms(body)
                 elif self.path == "/api/sms-forget":
                     forget_sms()
+                elif self.path == "/api/broadcast":
+                    change_broadcast(body)
+                elif self.path == "/api/broadcast-send":
+                    send_broadcast(body.get("text"))
+                elif self.path == "/api/broadcast-stop":
+                    stop_broadcast()
                 elif self.path == "/api/sms-phone":
                     sms_phone(body.get("number"), body.get("allowed"))
                 elif self.path == "/api/quit":
@@ -872,6 +990,7 @@ def serve():
         server.serve_forever()
     finally:
         gateway.stop()
+        responder.stop()
         if cell.wanted:
             cell.stop()
 

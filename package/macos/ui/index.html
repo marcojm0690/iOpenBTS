@@ -142,6 +142,32 @@
   </section>
 
   <section>
+    <h2>Voicemail and codes</h2>
+    <p class="dim" id="v-note"></p>
+    <p class="dim">A call that is not answered in 25 seconds, or reaches a phone that is busy or off, leaves a message
+      of up to a minute. Dial <b>700</b> to hear your own messages. Dial <b>*100#</b> to see your number and
+      <b>*101#</b> for the cell's name and phone count. A phone has no sign of a new message, so check 700 now and then.</p>
+  </section>
+
+  <section>
+    <h2>Broadcast</h2>
+    <p class="dim">One message shown on every phone in range that has cell broadcast switched on (many phones have it off).
+      It takes one of the cell's signalling channels, so it is off until you ask, and the cell must be stopped and
+      started again for the switch to count.</p>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="b-enabled"> Broadcast channel on</label>
+      <span id="b-state" class="dim"></span>
+    </div>
+    <form id="broadcast" class="row" style="margin-top:10px">
+      <input id="b-text" size="50" maxlength="180" placeholder="Message: letters, digits and . , : ! ? -" autocomplete="off">
+      <button id="b-send">Send</button>
+      <button type="button" id="b-stop">Stop</button>
+      <span id="b-note" class="dim"></span>
+    </form>
+    <pre id="b-list"></pre>
+  </section>
+
+  <section>
     <h2>Log</h2>
     <pre id="log"></pre>
   </section>
@@ -252,6 +278,16 @@ function renderOutside(o, switchUp) {
     : o.state ? (STATES[o.state] || "State: " + o.state) : "Starting…";
 }
 
+function renderBroadcast(b, voicemailOk) {
+  $("v-note").textContent = voicemailOk ? "" : "Voicemail is off: FreeSWITCH's prompts were not found (brew install freeswitch).";
+  if (document.activeElement !== $("b-enabled")) $("b-enabled").checked = b.enabled;
+  $("b-state").textContent = b.active ? (b.enabled ? "Broadcasting." : "Broadcasting now; off after the next restart.")
+    : b.enabled ? "On after the cell starts." : "Off.";
+  $("b-send").disabled = !b.active;
+  $("b-stop").disabled = !b.active;
+  $("b-list").textContent = b.active ? b.message : "";
+}
+
 let smsEditing = false;
 function renderSms(t) {
   if (!smsEditing) {
@@ -310,6 +346,7 @@ function render() {
   renderPhones(s.phones);
   renderOutside(s.outside, s.daemons.some(d => d.name === "freeswitch" && d.pid));
   renderSms(s.sms);
+  renderBroadcast(s.broadcast, s.voicemail);
   if (s.wanted || up)
     lines.push(`\nUSB stalls recovered: receive ${s.stalls.rx}, transmit ${s.stalls.tx} · restarts: ${s.exits}`);
   $("cli").textContent = lines.join("\n");
@@ -336,7 +373,8 @@ async function refresh() {
 
 function noteFor(path) {
   return path === "/api/name" ? "saved" : path === "/api/outside" || path === "/api/outside-forget" ? "o-note"
-    : path === "/api/sms" || path === "/api/sms-forget" ? "s-note" : "error";
+    : path === "/api/sms" || path === "/api/sms-forget" ? "s-note"
+    : path.startsWith("/api/broadcast") ? "b-note" : "error";
 }
 
 async function post(path, body) {
@@ -390,6 +428,9 @@ $("s-forget").onclick = () => {
   if (confirm("Remove the account and token? Phone permissions are kept."))
     post("/api/sms-forget");
 };
+$("b-enabled").onchange = () => post("/api/broadcast", {enabled: $("b-enabled").checked});
+$("broadcast").onsubmit = e => { e.preventDefault(); post("/api/broadcast-send", {text: $("b-text").value}); };
+$("b-stop").onclick = () => post("/api/broadcast-stop");
 $("rename").onsubmit = e => { e.preventDefault(); post("/api/name", {name: $("name").value}); };
 
 async function loop() { await refresh(); setTimeout(loop, 3000); }

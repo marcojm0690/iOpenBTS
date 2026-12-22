@@ -18,6 +18,7 @@ outside_phone, ...), so what is tested is what the web page does.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -201,7 +202,10 @@ def build():
                            directory, auth_calls="true")
 
     # Stand-in OpenBTS: answers calls for a phone, plays a tone and records what it hears.
-    bts_plan = ext("phone", "^.*$",
+    # Two phones that do not take a call: 2003 is busy, 2002 rings and nobody answers.
+    bts_plan = ext("busy", "^IMSI%s$" % IMSI["2003"], action("hangup", "USER_BUSY")) \
+        + ext("silent", "^IMSI%s$" % IMSI["2002"], action("ring_ready"), action("sleep", "60000")) \
+        + ext("phone", "^.*$",
                    action("log", "INFO BTS-INVITE from=${caller_id_number} to=${destination_number} codec=${read_codec}"),
                    action("answer"), action("playback", "tone_stream://%(2500,0,880);loops=1"),
                    action("sleep", "1000"), action("hangup"))
@@ -491,10 +495,113 @@ def sc_off(provider, bts):
           and PROVIDER_PASSWORD not in open(os.path.join(ui.SWITCH_DIR, "conf", "freeswitch.xml")).read())
 
 
+def messages(number):
+    """How many messages wait in a mailbox, read from the mailbox database."""
+    path = os.path.join(ui.SWITCH_DIR, "db", "voicemail_default.db")
+    try:
+        with sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5) as db:
+            return db.execute("select count(*) from voicemail_msgs where username = ?", (number,)).fetchone()[0]
+    except sqlite3.Error:
+        return 0
+
+
+def recording_started(number):
+    """FreeSWITCH opens the message file once the greeting is over and the beep has sounded."""
+    box = os.path.join(ui.SWITCH_DIR, "storage", "voicemail", "default", "127.0.0.1", number)
+    return os.path.isdir(box) and bool(os.listdir(box))
+
+
+def hang_up_after_recording(number):
+    """The greeting takes about 15 s, and several times that on a busy host: wait for the beep, then speak a while."""
+    wait_for("recording", lambda: recording_started(number), 600)
+    time.sleep(90)                  # anything under 2 s of sound is discarded; a loaded host can run 20 times slow
+    esl(8832, "pw", "hupall normal_clearing")
+    wait_idle()
+
+
+def tone_file():
+    """Four seconds of a 440 Hz tone: what a caller says into the mailbox."""
+    path = os.path.join(WORK, "vm-tone.wav")
+    if not os.path.exists(path):
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * n / 8000)))
+                                   for n in range(8000 * 4)))
+    return path
+
+
+def call_and_leave(caller, dialled):
+    """The stand-in phone `caller` dials `dialled` and keeps sending a tone until it is hung up."""
+    return esl(8832, "pw", "originate {origination_caller_id_number=IMSI%s,absolute_codec_string=GSM,"
+               "originate_timeout=60,ignore_early_media=true}sofia/bts/%s@127.0.0.1:5060 &endless_playback(%s)"
+               % (IMSI[caller], dialled, tone_file()))
+
+
+def sc_voicemail(provider, bts):
+    check("voicemail is available (prompts found)", ui.voicemail.available())
+    check("every phone has a mailbox", "2003" in open(os.path.join(ui.SWITCH_DIR, "conf", "freeswitch.xml")).read()
+          and ui.voicemail.directory_xml(ui.subscribers()).count("<user ") == 3)
+
+    # a caller who hangs up while it rings leaves nothing
+    before = messages("2002")
+    esl(8832, "pw", "bgapi originate {origination_caller_id_number=IMSI%s,absolute_codec_string=GSM,"
+        "originate_timeout=60,ignore_early_media=true}sofia/bts/2002@127.0.0.1:5060 &sleep(60000)" % IMSI["2001"])
+    time.sleep(6)
+    esl(8832, "pw", "hupall normal_clearing")
+    wait_idle()
+    check("hanging up while it rings leaves no message", messages("2002") == before, messages("2002"))
+
+    # a busy phone: the caller is answered by the mailbox and a message is kept
+    before = messages("2003")
+    out = call_and_leave("2001", "2003")
+    check("a busy phone: the caller reaches the mailbox", out.startswith("+OK"), out)
+    hang_up_after_recording("2003")
+    check("a message is kept for the busy phone", wait_for("message", lambda: messages("2003") == before + 1, 120),
+          messages("2003"))
+    files = []
+    for root, _, names in os.walk(os.path.join(ui.SWITCH_DIR, "storage")):
+        files += [os.path.join(root, n) for n in names if n.endswith(".wav") and "2003" in root]
+    check("it holds the caller's sound", files and max(rms(f) for f in files) > 100,
+          [(f, rms(f)) for f in files])
+    check("and it is for 2003 only", messages("2001") == 0 and messages("2002") == 0,
+          (messages("2001"), messages("2002")))
+
+    # a phone that rings and is not answered: after 25 seconds, the mailbox
+    before = messages("2002")
+    started = time.time()
+    out = call_and_leave("2001", "2002")
+    waited = time.time() - started
+    check("unanswered: the mailbox picks up after about 25 s", out.startswith("+OK") and 20 < waited < 45,
+          (out, waited))
+    hang_up_after_recording("2002")
+    check("a message is kept for the phone that did not answer",
+          wait_for("message", lambda: messages("2002") == before + 1, 120), messages("2002"))
+
+    # 700: a phone hears its own mailbox, with no password asked
+    heard = os.path.join(WORK, "vm-heard.wav")
+    out = esl(8832, "pw", "originate {origination_caller_id_number=IMSI%s,absolute_codec_string=GSM,"
+              "originate_timeout=30,ignore_early_media=true}sofia/bts/700@127.0.0.1:5060 &record(%s 14)"
+              % (IMSI["2003"], heard))
+    check("700 is answered", out.startswith("+OK"), out)
+    time.sleep(16)
+    esl(8832, "pw", "hupall normal_clearing")
+    wait_idle()
+    log = log_text(ui.SWITCH_DIR)
+    check("700 from 2003 opens mailbox 2003", "voicemail check default 127.0.0.1 2003" in log.replace("(", " ").replace(")", " ")
+          or "check default 127.0.0.1 2003" in log, log[-600:])
+    check("it plays something", rms(heard) > 50, rms(heard))
+    check("no password was asked", "vm-enter_pass" not in log and "voicemail_enter_pass" not in log)
+    out = esl(8832, "pw", "originate {origination_caller_id_number=+50611112222,originate_timeout=10}"
+              "sofia/bts/700@127.0.0.1:5060 &echo")
+    check("700 from a number that is no phone on the cell is refused", out.startswith("-ERR"), out)
+
+
 SCENARIOS = [("outbound", sc_outbound), ("one-at-a-time", sc_one_at_a_time), ("refusals", sc_refusals),
              ("international", sc_international), ("timelimit", sc_timelimit), ("inbound", sc_inbound),
              ("password", sc_password), ("permissions", sc_permissions), ("number-reuse", sc_number_reuse),
-             ("off", sc_off)]
+             ("off", sc_off), ("voicemail", sc_voicemail)]
 
 
 def main():
