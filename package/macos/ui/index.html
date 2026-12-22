@@ -112,6 +112,36 @@
   </section>
 
   <section>
+    <h2>Texts to other networks</h2>
+    <p class="dim">Texts to numbers that are not phones on this cell go through the web service of an SMS
+      provider you pay (Twilio). Use a prepaid account, and type the token here, never in a chat. Each phone
+      must be ticked for <b>Outside texts</b> above. Some voice numbers cannot send or receive texts: ask the provider.</p>
+    <form id="sms">
+      <div class="grid">
+        <label>Account SID <input id="s-account" placeholder="AC…" autocomplete="off"></label>
+        <label>Auth token <input id="s-token" type="password" autocomplete="new-password"></label>
+        <label>Your number from the provider <input id="s-number" placeholder="+50622223333" autocomplete="off"></label>
+        <label>Country code <input id="s-country" value="506" size="4" autocomplete="off"></label>
+        <label>Texts to your number go to
+          <select id="s-deliver"><option value="">nobody</option></select></label>
+        <label>Texts per phone per day <input id="s-limit" type="number" min="1" max="200" size="4"></label>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="s-intl"> Allow other countries</label>
+        <label class="check"><input type="checkbox" id="s-enabled"> Texts on</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="s-save">Save</button>
+        <button type="button" id="s-forget">Remove account</button>
+        <span id="s-note" class="dim"></span>
+      </div>
+    </form>
+    <p id="s-state" class="dim"></p>
+    <p class="dim">Replies go to your provider number, so they arrive at the one phone chosen above. Premium-rate
+      numbers are always blocked. A text that is refused comes back to the sender with the reason.</p>
+  </section>
+
+  <section>
     <h2>Log</h2>
     <pre id="log"></pre>
   </section>
@@ -166,13 +196,19 @@ function renderPhones(list) {
       tick.className = "outcalls";
       tick.append(box, "Outside calls");
       box.onchange = () => post("/api/outside-phone", {number: row.number, allowed: box.checked});
-      form.append(label, number, button, tick);
+      const texts = document.createElement("label");
+      const textBox = document.createElement("input");
+      textBox.type = "checkbox";
+      texts.className = "outcalls";
+      texts.append(textBox, "Outside texts");
+      textBox.onchange = () => post("/api/sms-phone", {number: row.number, allowed: textBox.checked});
+      form.append(label, number, button, tick, texts);
       form.onsubmit = e => {
         e.preventDefault();
         if (row.number) post("/api/remove", {phone: p.id});
         else post("/api/allow", {phone: p.id, number: number.value});
       };
-      row = {form, label, field: number, button, tick, box};
+      row = {form, label, field: number, button, tick, box, texts, textBox};
       rows.set(p.id, row);
       $("phones").append(form);
     }
@@ -184,6 +220,9 @@ function renderPhones(list) {
     row.tick.hidden = !p.number;
     row.box.checked = !!(p.number && state.outside.allowed.includes(p.number));
     row.box.disabled = busy;
+    row.texts.hidden = !p.number;
+    row.textBox.checked = !!(p.number && state.sms.allowed.includes(p.number));
+    row.textBox.disabled = busy;
   }
 }
 
@@ -211,6 +250,27 @@ function renderOutside(o, switchUp) {
   $("o-state").textContent = !o.enabled ? "The line is off."
     : !switchUp ? "On. It registers when the cell starts."
     : o.state ? (STATES[o.state] || "State: " + o.state) : "Starting…";
+}
+
+let smsEditing = false;
+function renderSms(t) {
+  if (!smsEditing) {
+    $("s-account").value = t.account;
+    $("s-token").placeholder = t.has_token ? "saved: leave blank to keep" : "";
+    $("s-number").value = t.number;
+    $("s-country").value = t.country;
+    $("s-limit").value = t.limit;
+    $("s-intl").checked = t.international;
+    $("s-enabled").checked = t.enabled;
+  }
+  const deliver = $("s-deliver");
+  if (!smsEditing || deliver.options.length <= 1) {
+    deliver.replaceChildren(new Option("nobody", ""), ...state.outside.numbers.map(n => new Option(n, n)));
+    deliver.value = t.deliver_to;
+  }
+  const sent = Object.values(t.sent_today).reduce((a, b) => a + b, 0);
+  $("s-state").textContent = !t.enabled ? (t.state === "off" ? "Texts are off." : t.state)
+    : t.state === "ok" ? `On. ${sent} sent today.` : t.state;
 }
 
 function render() {
@@ -249,6 +309,7 @@ function render() {
   if (s.cli.noise) lines.push(s.cli.noise);
   renderPhones(s.phones);
   renderOutside(s.outside, s.daemons.some(d => d.name === "freeswitch" && d.pid));
+  renderSms(s.sms);
   if (s.wanted || up)
     lines.push(`\nUSB stalls recovered: receive ${s.stalls.rx}, transmit ${s.stalls.tx} · restarts: ${s.exits}`);
   $("cli").textContent = lines.join("\n");
@@ -274,7 +335,8 @@ async function refresh() {
 }
 
 function noteFor(path) {
-  return path === "/api/name" ? "saved" : path === "/api/outside" || path === "/api/outside-forget" ? "o-note" : "error";
+  return path === "/api/name" ? "saved" : path === "/api/outside" || path === "/api/outside-forget" ? "o-note"
+    : path === "/api/sms" || path === "/api/sms-forget" ? "s-note" : "error";
 }
 
 async function post(path, body) {
@@ -287,6 +349,7 @@ async function post(path, body) {
     note.textContent = error || (noteId === "error" ? "" : "Saved.");
     if (!error && path === "/api/name") editing = false;
     if (!error && (path === "/api/outside" || path === "/api/outside-forget")) { outsideEditing = false; $("o-password").value = ""; }
+    if (!error && (path === "/api/sms" || path === "/api/sms-forget")) { smsEditing = false; $("s-token").value = ""; }
     if (!error && path === "/api/quit") {
       quit = true;
       $("headline").textContent = "Cell stopped and UI closed. You can close this tab.";
@@ -314,6 +377,18 @@ $("outside").onsubmit = e => {
 $("o-forget").onclick = () => {
   if (confirm("Remove the provider details and password? Phone permissions are kept."))
     post("/api/outside-forget");
+};
+for (const id of ["s-account", "s-token", "s-number", "s-country", "s-limit", "s-intl", "s-enabled", "s-deliver"])
+  $(id).oninput = () => { smsEditing = true; $("s-note").textContent = ""; };
+$("sms").onsubmit = e => {
+  e.preventDefault();
+  post("/api/sms", {account: $("s-account").value, token: $("s-token").value, number: $("s-number").value,
+    country: $("s-country").value, deliver_to: $("s-deliver").value, limit: $("s-limit").value,
+    international: $("s-intl").checked, enabled: $("s-enabled").checked});
+};
+$("s-forget").onclick = () => {
+  if (confirm("Remove the account and token? Phone permissions are kept."))
+    post("/api/sms-forget");
 };
 $("rename").onsubmit = e => { e.preventDefault(); post("/api/name", {name: $("name").value}); };
 

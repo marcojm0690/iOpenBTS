@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import outside      # noqa: E402  the outside line (SIP provider), next to this file
+import sms_gateway  # noqa: E402  texts to and from other networks, next to this file
 
 PREFIX = os.environ.get("PREFIX") or os.path.dirname(HERE)
 PORT = int(os.environ.get("OPENBTS_UI_PORT", "8765"))
@@ -50,6 +51,11 @@ SWITCH_CONTROL_PORT = 8821
 # The provider settings, with the password: this user only.
 OUTSIDE_FILE = os.path.join(CONFIG_DIR, "outside.json")
 TLS_CA = os.environ.get("OPENBTS_TLS_CA", "/etc/ssl/cert.pem")
+# Texts to other networks: the provider account and token, and what the gateway counted.
+SMS_FILE = os.path.join(CONFIG_DIR, "sms.json")
+SMS_STATE = os.path.join(CONFIG_DIR, "sms-state.json")
+SMQUEUE_DB = os.path.join(CONFIG_DIR, "smqueue.db")
+gateway = None
 
 # name, binary, environment variable that selects its config database
 DAEMONS = [
@@ -167,6 +173,7 @@ class Cell:
             if missing:
                 raise RuntimeError("Not installed: %s (run install-ui.sh)" % missing[0])
             write_switch_config()
+            point_smqueue_at_gateway()
             if not radio_connected():
                 raise RuntimeError("No radio found on USB.")
             os.makedirs(LOG_DIR, exist_ok=True)
@@ -597,6 +604,41 @@ def outside_phone(number, flag):
     reload_switch()
 
 
+def point_smqueue_at_gateway():
+    """smqueue gives the gateway every text whose number is not a phone on the cell. The
+    gateway always listens, and refuses with a reason when the line is off, so this does not
+    depend on the page's settings. smqueue reads these keys when it starts."""
+    wanted = {"SIP.GlobalRelay.IP": sms_gateway.RELAY_HOST, "SIP.GlobalRelay.Port": str(sms_gateway.RELAY_PORT),
+              "SIP.GlobalRelay.ContentType": "text/plain"}
+    try:
+        db = sqlite3.connect("file:%s?mode=rw" % SMQUEUE_DB, uri=True, timeout=5)
+        try:
+            with db:
+                for key, value in wanted.items():
+                    if db.execute("update config set valuestring=? where keystring=?", (value, key)).rowcount == 0:
+                        db.execute("insert into config (keystring, valuestring) values (?, ?)", (key, value))
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        raise RuntimeError("Could not set up texts to other networks: %s" % e)
+
+
+def change_sms(form):
+    sms_gateway.save(SMS_FILE, sms_gateway.validate(form, sms_gateway.load(SMS_FILE)))
+
+
+def forget_sms():
+    sms_gateway.save(SMS_FILE, sms_gateway.forget(sms_gateway.load(SMS_FILE)))
+
+
+def sms_phone(number, flag):
+    """Let one phone (by its cell number) text other networks, or stop it."""
+    if not isinstance(flag, bool) or not isinstance(number, str):
+        raise RuntimeError("Invalid request.")
+    sms_gateway.save(SMS_FILE, sms_gateway.set_allowed(sms_gateway.load(SMS_FILE), number, flag,
+                                                       set(subscribers().values())))
+
+
 switch_ready_pid = None
 
 
@@ -635,6 +677,11 @@ def change_subscriber(*args):
         line["allowed"] = [n for n in line["allowed"] if n not in gone]
         line["ring"] = "" if line["ring"] in gone else line["ring"]
         outside.save(OUTSIDE_FILE, line)
+    text_line = sms_gateway.load(SMS_FILE)
+    if gone & (set(text_line["allowed"]) | {text_line["deliver_to"]}):
+        text_line["allowed"] = [n for n in text_line["allowed"] if n not in gone]
+        text_line["deliver_to"] = "" if text_line["deliver_to"] in gone else text_line["deliver_to"]
+        sms_gateway.save(SMS_FILE, text_line)
     write_switch_config()
     reload_switch()
 
@@ -721,6 +768,8 @@ def status(cell):
     return {
         "outside": dict(outside.public(line), state=outside_state() if ready else None,
                         numbers=sorted(set(subscribers().values()))),
+        "sms": dict(sms_gateway.public(sms_gateway.load(SMS_FILE)),
+                    **(gateway.status() if gateway else {"state": "not running", "sent_today": {}})),
         "radio": radio_connected(),
         "daemons": daemons,
         "running": bool(ours),
@@ -738,7 +787,11 @@ def status(cell):
 
 
 def serve():
+    global gateway
     cell = Cell()
+    gateway = sms_gateway.Gateway(SMS_FILE, SMS_STATE, subscribers)
+    if not gateway.start():
+        print(gateway.listen_error, flush=True)
     token = secrets.token_urlsafe(24)
     hosts = {"127.0.0.1:%d" % PORT, "localhost:%d" % PORT}
 
@@ -791,6 +844,12 @@ def serve():
                     forget_outside()
                 elif self.path == "/api/outside-phone":
                     outside_phone(body.get("number"), body.get("allowed"))
+                elif self.path == "/api/sms":
+                    change_sms(body)
+                elif self.path == "/api/sms-forget":
+                    forget_sms()
+                elif self.path == "/api/sms-phone":
+                    sms_phone(body.get("number"), body.get("allowed"))
                 elif self.path == "/api/quit":
                     cell.stop()
                     threading.Thread(target=server.shutdown).start()
@@ -812,6 +871,7 @@ def serve():
     try:
         server.serve_forever()
     finally:
+        gateway.stop()
         if cell.wanted:
             cell.stop()
 

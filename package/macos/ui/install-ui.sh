@@ -50,6 +50,7 @@ put "$SIPAUTH" "$PREFIX/sbin"
 put "$SMQUEUE" "$PREFIX/sbin"
 put "$HERE/openbts_ui.py" "$PREFIX/ui"
 put "$HERE/outside.py" "$PREFIX/ui"
+put "$HERE/sms_gateway.py" "$PREFIX/ui"
 put "$HERE/index.html" "$PREFIX/ui"
 put "$TOP/package/macos/add-subscriber.sh" "$PREFIX/ui"
 
