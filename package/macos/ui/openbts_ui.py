@@ -27,6 +27,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import outside      # noqa: E402  the outside line (SIP provider), next to this file
+
 PREFIX = os.environ.get("PREFIX") or os.path.dirname(HERE)
 PORT = int(os.environ.get("OPENBTS_UI_PORT", "8765"))
 URL = "http://127.0.0.1:%d/" % PORT
@@ -44,6 +47,9 @@ SUBSCRIBER_DB = os.path.join(PREFIX, "var", "lib", "OpenBTS", "sqlite3.db")
 ECHO_NUMBER = "600"
 # FreeSWITCH control channel. Its default, 8021, is taken by the macOS ftp-proxy.
 SWITCH_CONTROL_PORT = 8821
+# The provider settings, with the password: this user only.
+OUTSIDE_FILE = os.path.join(CONFIG_DIR, "outside.json")
+TLS_CA = os.environ.get("OPENBTS_TLS_CA", "/etc/ssl/cert.pem")
 
 # name, binary, environment variable that selects its config database
 DAEMONS = [
@@ -345,16 +351,56 @@ def switch_dialplan(numbers):
           <action application="bridge" data="sofia/openbts/IMSI%s@%s"/>
         </condition>
       </extension>""" % (imsi, number, imsi, BTS_SIP))
-    return "\n".join(xml)
+    # After the local numbers, so a number on the cell never goes outside.
+    xml.append(outside.outgoing_extensions(outside.load(OUTSIDE_FILE), numbers))
+    return "\n".join(x for x in xml if x)
+
+
+def prepare_tls():
+    """Certificate files for the trunk profile: an own certificate (FreeSWITCH
+    insists on one) and the CA list used to check the provider's."""
+    directory = os.path.join(SWITCH_DIR, "tls")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    agent = os.path.join(directory, "agent.pem")
+    if not os.path.exists(agent):
+        key, cert = agent + ".key", agent + ".crt"
+        subprocess.run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-days", "3650", "-subj", "/CN=openbts", "-keyout", key, "-out", cert],
+                       check=True, capture_output=True)
+        with open(agent, "wb") as out:
+            for part in (cert, key):
+                with open(part, "rb") as f:
+                    out.write(f.read())
+                os.remove(part)
+        os.chmod(agent, 0o600)
+    with open(TLS_CA, "rb") as f:
+        ca = f.read()
+    with open(os.path.join(directory, "cafile.pem"), "wb") as out:
+        out.write(ca)
+    return directory
 
 
 def write_switch_config():
-    """A minimal FreeSWITCH setup, on the loopback interface only."""
+    """A minimal FreeSWITCH setup. The phones' profile listens on the loopback
+    interface only; the "trunk" profile exists only while an outside line is on."""
+    os.makedirs(SWITCH_DIR, mode=0o700, exist_ok=True)
+    os.chmod(SWITCH_DIR, 0o700)     # the configuration holds the provider password
     for option in ("conf", "log", "db", "run", "temp", "storage"):
         os.makedirs(os.path.join(SWITCH_DIR, option), exist_ok=True)
+    line = outside.load(OUTSIDE_FILE)
+    trunk_profile, trunk_context = "", ""
+    numbers = subscribers()
+    if line["enabled"] and outside.complete(line):
+        trunk_profile = outside.profile_xml(line, outside.local_address(line["server"]),
+                                            prepare_tls() if line["tls"] else "")
+        trunk_context = outside.incoming_context(line, numbers, BTS_SIP)
+    global trunk_wanted
+    trunk_wanted = trunk_profile
     modules = "".join('<load module="mod_%s"/>' % m for m in (
         "console", "logfile", "event_socket", "sofia", "commands", "dptools", "dialplan_xml",
-        "spandsp", "amr", "tone_stream"))
+        "spandsp", "amr", "tone_stream", "hash"))
+    # Started with -nc, FreeSWITCH prints nothing: keep a log of its own, small and rotated.
+    logfile = os.path.join(SWITCH_DIR, "log", "freeswitch.log")
     text = """<?xml version="1.0"?>
 <document type="freeswitch/xml">
   <section name="configuration">
@@ -365,6 +411,12 @@ def write_switch_config():
     </settings></configuration>
     <configuration name="modules.conf"><modules>%s</modules></configuration>
     <configuration name="console.conf"><settings><param name="loglevel" value="info"/></settings></configuration>
+    <configuration name="logfile.conf"><settings><param name="rotate-on-hup" value="true"/></settings>
+      <profiles><profile name="default"><settings>
+        <param name="logfile" value="%s"/><param name="rollover" value="5000000"/>
+        <param name="maximum-rotate" value="3"/>
+      </settings><mappings><map name="all" value="info,notice,warning,err,crit,alert"/></mappings></profile></profiles>
+    </configuration>
     <configuration name="event_socket.conf"><settings>
       <param name="listen-ip" value="127.0.0.1"/>
       <param name="listen-port" value="%d"/>
@@ -379,26 +431,29 @@ def write_switch_config():
       <param name="auth-calls" value="false"/>
       <param name="inbound-codec-prefs" value="GSM,AMR,PCMU"/>
       <param name="outbound-codec-prefs" value="GSM,AMR,PCMU"/>
-    </settings></profile></profiles></configuration>
+    </settings></profile>%s</profiles></configuration>
   </section>
   <section name="dialplan">
     <context name="openbts">
 %s
     </context>
+%s
   </section>
 </document>
-""" % (modules, SWITCH_CONTROL_PORT, esl_password(), switch_dialplan(subscribers()))
+""" % (modules, logfile, SWITCH_CONTROL_PORT, esl_password(), trunk_profile, switch_dialplan(numbers),
+           trunk_context)
     path = os.path.join(SWITCH_DIR, "conf", "freeswitch.xml")
-    with open(path + ".new", "w", encoding="utf-8") as f:
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(path + ".new", path)
 
 
-def switch_command(command):
+def switch_command(command, timeout=2):
     """One FreeSWITCH API command over its event socket. Returns the reply text,
-    or None while the switch is not running or not yet listening."""
+    or None while the switch is not running, not yet listening, or too busy to answer."""
     try:
-        with socket.create_connection(("127.0.0.1", SWITCH_CONTROL_PORT), timeout=2) as sock:
+        with socket.create_connection(("127.0.0.1", SWITCH_CONTROL_PORT), timeout=timeout) as sock:
             stream = sock.makefile("rb")
 
             def reply():
@@ -422,10 +477,124 @@ def switch_command(command):
         return None
 
 
+def switch_running():
+    return "freeswitch" in survey()[0]
+
+
+def switch_apply(command):
+    """A command that puts a saved change into effect. A FreeSWITCH that is not
+    running reads its files when it starts, so that is fine. One that is running
+    but does not answer (a busy Mac) must not be taken for one that is not."""
+    reply = switch_command(command, timeout=30)
+    if reply is None and switch_running():
+        raise RuntimeError("Saved, but FreeSWITCH did not answer, so it is still using the old "
+                           "settings. Try again in a moment, or restart the cell.")
+    return reply
+
+
 def reload_switch():
-    """Tell a running FreeSWITCH to read the dialplan again. One that is not
-    running reads the file when it starts."""
-    switch_command("reloadxml")
+    """Tell a running FreeSWITCH to read the dialplan again."""
+    if switch_running():
+        switch_apply("reloadxml")
+
+
+def trunk_up():
+    return "BIND-URL" in (switch_command("sofia status profile trunk") or "")
+
+
+def outside_state():
+    """Registration of the outside line with the provider, or None when the
+    switch is not running or the line is off."""
+    if not outside.load(OUTSIDE_FILE)["enabled"]:
+        return None
+    return outside.registration_state(switch_command("sofia status gateway %s" % outside.GATEWAY))
+
+
+apply_lock = threading.Lock()
+trunk_wanted = ""       # the trunk profile the last written configuration holds
+trunk_running = None    # the one the running trunk profile was started with, if known
+
+
+def trunk_wait(up, seconds=60):
+    """Start (or stop) the trunk profile and wait for it. Both take a few seconds,
+    and FreeSWITCH drops a command sent meanwhile, so each is sent once and the
+    caller never sends the next before this has returned."""
+    switch_command("sofia profile trunk %s" % ("start" if up else "stop"), 10)
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if ("BIND-URL" in (switch_command("sofia status profile trunk", 10) or "")) == up:
+            return
+        time.sleep(0.3)
+    raise RuntimeError("FreeSWITCH is slow to %s the outside line. Wait a moment, then press Save again."
+                       % ("start" if up else "stop"))
+
+
+def profile_part(xml):
+    """The trunk profile without its gateway: what only a restart can change."""
+    return re.sub(r"<gateways>.*?</gateways>", "", xml, flags=re.S)
+
+
+def replace_gateway():
+    """Put new provider details into a running trunk profile without stopping it,
+    so a call in progress on another line of it, and the profile's port, are left
+    alone: remove the gateway, then have the profile read it again."""
+    switch_apply("sofia profile trunk killgw %s" % outside.GATEWAY)
+    switch_apply("sofia profile trunk rescan")
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if outside.registration_state(switch_command("sofia status gateway %s" % outside.GATEWAY, 10)):
+            return
+        time.sleep(0.3)
+    raise RuntimeError("FreeSWITCH is slow to load the outside line. Wait a moment, then press Save again.")
+
+
+def apply_outside():
+    """After the provider settings changed: write them and, when FreeSWITCH is
+    running, make the trunk read them. Only the gateway is replaced when only the
+    provider details changed; the profile is stopped and started (ending an outside
+    call in progress) only when its own settings did. A change that touches
+    neither (who may call, other countries) is just a dialplan reload."""
+    global trunk_running
+    with apply_lock:
+        write_switch_config()
+        if not switch_running():
+            trunk_running = None
+            return      # it reads the file when it starts
+        switch_apply("reloadxml")
+        is_up = "BIND-URL" in (switch_apply("sofia status profile trunk") or "")
+        if is_up and trunk_wanted and trunk_running is not None \
+                and profile_part(trunk_wanted) == profile_part(trunk_running):
+            if trunk_wanted != trunk_running:
+                replace_gateway()
+                trunk_running = trunk_wanted
+            return
+        if is_up:
+            trunk_running = None
+            trunk_wait(False)
+        if trunk_wanted:
+            trunk_wait(True)
+            trunk_running = trunk_wanted
+
+
+def change_outside(form):
+    line = outside.validate(form, outside.load(OUTSIDE_FILE))
+    outside.save(OUTSIDE_FILE, line)
+    apply_outside()
+
+
+def forget_outside():
+    outside.save(OUTSIDE_FILE, outside.forget(outside.load(OUTSIDE_FILE)))
+    apply_outside()
+
+
+def outside_phone(number, flag):
+    """Let one phone (by its cell number) call outside, or stop it."""
+    if not isinstance(flag, bool) or not isinstance(number, str):
+        raise RuntimeError("Invalid request.")
+    line = outside.set_allowed(outside.load(OUTSIDE_FILE), number, flag, set(subscribers().values()))
+    outside.save(OUTSIDE_FILE, line)
+    write_switch_config()   # the dialplan only: the trunk keeps running
+    reload_switch()
 
 
 switch_ready_pid = None
@@ -453,11 +622,19 @@ def phone_identity(phone):
 
 
 def change_subscriber(*args):
+    before = subscribers()
     result = subprocess.run([os.path.join(HERE, "add-subscriber.sh")] + list(args),
                             env=dict(os.environ, SUBSCRIBER_DB=SUBSCRIBER_DB),
                             capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "Could not change the subscriber.")
+    # A number never passes its outside-call permission on to the next phone that gets it.
+    gone = {n for i, n in before.items() if i not in subscribers() or subscribers()[i] != n}
+    line = outside.load(OUTSIDE_FILE)
+    if gone & (set(line["allowed"]) | {line["ring"]}):
+        line["allowed"] = [n for n in line["allowed"] if n not in gone]
+        line["ring"] = "" if line["ring"] in gone else line["ring"]
+        outside.save(OUTSIDE_FILE, line)
     write_switch_config()
     reload_switch()
 
@@ -539,7 +716,11 @@ def status(cell):
         for command in ("uptime", "noise"):
             info[command] = cli(command)
     config = config_values()
+    line = outside.load(OUTSIDE_FILE)
+    ready = "freeswitch" in ours and switch_ready(ours["freeswitch"][0])
     return {
+        "outside": dict(outside.public(line), state=outside_state() if ready else None,
+                        numbers=sorted(set(subscribers().values()))),
         "radio": radio_connected(),
         "daemons": daemons,
         "running": bool(ours),
@@ -604,12 +785,18 @@ def serve():
                     change_subscriber("--remove", phone_identity(body.get("phone")))
                 elif self.path == "/api/name":
                     set_name(body.get("name"))
+                elif self.path == "/api/outside":
+                    change_outside(body)
+                elif self.path == "/api/outside-forget":
+                    forget_outside()
+                elif self.path == "/api/outside-phone":
+                    outside_phone(body.get("number"), body.get("allowed"))
                 elif self.path == "/api/quit":
                     cell.stop()
                     threading.Thread(target=server.shutdown).start()
                 else:
                     return self.reply(404, {"error": "not found"})
-            except (RuntimeError, OSError, ValueError) as e:
+            except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as e:
                 return self.reply(409, {"error": str(e)})
             self.reply(200, {"ok": True})
 

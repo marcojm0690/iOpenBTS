@@ -28,6 +28,13 @@
   input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
           border-radius: 8px; padding: 7px 10px; }
   .phone { margin-top: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 16px; margin: 10px 0; }
+  .grid label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 12px; }
+  .grid input, .grid select { color: var(--ink); }
+  select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+           border-radius: 8px; padding: 7px 10px; }
+  .check { display: flex; flex-direction: row !important; align-items: center; gap: 6px !important; color: var(--ink) !important; font-size: 14px !important; }
+  .outcalls { display: inline-flex; align-items: center; gap: 4px; }
   pre { margin: 0; font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
   #log { max-height: 280px; overflow: auto; }
   #headline { font-size: 18px; font-weight: 600; margin: 4px 0 0; }
@@ -70,6 +77,38 @@
       digits below, give it a number and press Allow. Then pick the network again on the phone.
       Dial 600 for an echo test.</p>
     <div id="phones"></div>
+  </section>
+
+  <section>
+    <h2>Outside line</h2>
+    <p class="dim">Calls to other operators go through a SIP provider you pay: the cell registers with it
+      and it connects the call. Use a prepaid account without auto-recharge, and type the password here,
+      never in a chat. Each phone must be ticked for <b>Outside calls</b> above before it can dial out.</p>
+    <form id="outside">
+      <div class="grid">
+        <label>Provider server <input id="o-server" placeholder="sip.example.com" autocomplete="off"></label>
+        <label>User <input id="o-user" autocomplete="off"></label>
+        <label>Password <input id="o-password" type="password" autocomplete="new-password"></label>
+        <label>Your number from the provider <input id="o-number" placeholder="+50622223333" autocomplete="off"></label>
+        <label>Country code <input id="o-country" value="506" size="4" autocomplete="off"></label>
+        <label>Calls to your number ring
+          <select id="o-ring"><option value="">nobody</option></select></label>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="o-tls"> Encrypt signalling (TLS)</label>
+        <label class="check"><input type="checkbox" id="o-plus"> Send numbers as +506…</label>
+        <label class="check"><input type="checkbox" id="o-intl"> Allow other countries</label>
+        <label class="check"><input type="checkbox" id="o-enabled"> Line on</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="o-save">Save</button>
+        <button type="button" id="o-forget">Remove line</button>
+        <span id="o-note" class="dim"></span>
+      </div>
+    </form>
+    <p id="o-state" class="dim"></p>
+    <p class="dim">Calls are limited to one at a time and 30 minutes. Premium-rate numbers are always
+      blocked. Emergency numbers are never sent out: use a real network for those.</p>
   </section>
 
   <section>
@@ -121,13 +160,19 @@ function renderPhones(list) {
       number.placeholder = "2001";
       number.size = 6;
       number.maxLength = 4;
-      form.append(label, number, button);
+      const tick = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      tick.className = "outcalls";
+      tick.append(box, "Outside calls");
+      box.onchange = () => post("/api/outside-phone", {number: row.number, allowed: box.checked});
+      form.append(label, number, button, tick);
       form.onsubmit = e => {
         e.preventDefault();
         if (row.number) post("/api/remove", {phone: p.id});
         else post("/api/allow", {phone: p.id, number: number.value});
       };
-      row = {form, label, field: number, button};
+      row = {form, label, field: number, button, tick, box};
       rows.set(p.id, row);
       $("phones").append(form);
     }
@@ -136,7 +181,36 @@ function renderPhones(list) {
       + (p.number ? ` · allowed as ${p.number}` : "");
     row.field.hidden = !!p.number;
     row.button.textContent = p.number ? "Remove" : "Allow";
+    row.tick.hidden = !p.number;
+    row.box.checked = !!(p.number && state.outside.allowed.includes(p.number));
+    row.box.disabled = busy;
   }
+}
+
+const STATES = {REGED: "Registered with the provider.", TRYING: "Registering…", UNREGED: "Not registered.",
+  REGISTER: "Registering…", FAIL_WAIT: "Registration failed. Check the server, user and password. Trying again.",
+  FAIL: "Registration failed.", NOREG: "Not registering.", UNREGISTER: "Not registered."};
+let outsideEditing = false;
+function renderOutside(o, switchUp) {
+  if (!outsideEditing) {
+    $("o-server").value = o.server;
+    $("o-user").value = o.user;
+    $("o-password").placeholder = o.has_password ? "saved: leave blank to keep" : "";
+    $("o-number").value = o.number;
+    $("o-country").value = o.country;
+    $("o-tls").checked = o.tls;
+    $("o-plus").checked = o.plus;
+    $("o-intl").checked = o.international;
+    $("o-enabled").checked = o.enabled;
+  }
+  const ring = $("o-ring");
+  if (!outsideEditing || ring.options.length <= 1) {
+    ring.replaceChildren(new Option("nobody", ""), ...o.numbers.map(n => new Option(n, n)));
+    ring.value = o.ring;
+  }
+  $("o-state").textContent = !o.enabled ? "The line is off."
+    : !switchUp ? "On. It registers when the cell starts."
+    : o.state ? (STATES[o.state] || "State: " + o.state) : "Starting…";
 }
 
 function render() {
@@ -174,6 +248,7 @@ function render() {
   if (s.cli.uptime) lines.push(s.cli.uptime);
   if (s.cli.noise) lines.push(s.cli.noise);
   renderPhones(s.phones);
+  renderOutside(s.outside, s.daemons.some(d => d.name === "freeswitch" && d.pid));
   if (s.wanted || up)
     lines.push(`\nUSB stalls recovered: receive ${s.stalls.rx}, transmit ${s.stalls.tx} · restarts: ${s.exits}`);
   $("cli").textContent = lines.join("\n");
@@ -198,20 +273,26 @@ async function refresh() {
   }
 }
 
+function noteFor(path) {
+  return path === "/api/name" ? "saved" : path === "/api/outside" || path === "/api/outside-forget" ? "o-note" : "error";
+}
+
 async function post(path, body) {
   busy = true; buttons();
   try {
     const r = await fetch(path, {method: "POST", headers: {"X-Token": token}, body: JSON.stringify(body || {})});
     const error = r.ok ? "" : (await r.json()).error;
-    const note = $(path === "/api/name" ? "saved" : "error");
-    note.textContent = error || (path === "/api/name" ? "Saved." : "");
+    const noteId = noteFor(path);
+    const note = $(noteId);
+    note.textContent = error || (noteId === "error" ? "" : "Saved.");
     if (!error && path === "/api/name") editing = false;
+    if (!error && (path === "/api/outside" || path === "/api/outside-forget")) { outsideEditing = false; $("o-password").value = ""; }
     if (!error && path === "/api/quit") {
       quit = true;
       $("headline").textContent = "Cell stopped and UI closed. You can close this tab.";
     }
   } catch (e) {
-    $(path === "/api/name" ? "saved" : "error").textContent = "The UI server did not answer.";
+    $(noteFor(path)).textContent = "The UI server did not answer.";
   }
   busy = false; buttons();
   refresh();
@@ -221,6 +302,19 @@ $("start").onclick = () => post("/api/start");
 $("stop").onclick = () => post("/api/stop");
 $("quit").onclick = () => post("/api/quit");
 $("name").oninput = () => { editing = true; $("saved").textContent = ""; };
+for (const id of ["o-server", "o-user", "o-password", "o-number", "o-country", "o-tls", "o-plus", "o-intl", "o-enabled", "o-ring"])
+  $(id).oninput = () => { outsideEditing = true; $("o-note").textContent = ""; };
+$("outside").onsubmit = e => {
+  e.preventDefault();
+  post("/api/outside", {server: $("o-server").value, user: $("o-user").value, password: $("o-password").value,
+    number: $("o-number").value, country: $("o-country").value, ring: $("o-ring").value,
+    tls: $("o-tls").checked, plus: $("o-plus").checked, international: $("o-intl").checked,
+    enabled: $("o-enabled").checked});
+};
+$("o-forget").onclick = () => {
+  if (confirm("Remove the provider details and password? Phone permissions are kept."))
+    post("/api/outside-forget");
+};
 $("rename").onsubmit = e => { e.preventDefault(); post("/api/name", {name: $("name").value}); };
 
 async function loop() { await refresh(); setTimeout(loop, 3000); }
