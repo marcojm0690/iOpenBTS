@@ -23,6 +23,7 @@
 #include <sys/fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -277,6 +278,77 @@ EXPORT int runcmd(const char *path, ...)
 }
 
 
+// Mobile data without running the cell as root: the openbts-net helper (package/macos/net) runs as
+// root only while this connection is open. It makes the utun, the route, forwarding and NAT, and
+// hands the open utun back over this socket. Closing the socket (or dying) makes it undo all of that,
+// so the socket is kept open for as long as the process lives.
+static int helper_socket = -1;
+
+static int helper_tun_open(const char *addrstr)
+{
+	const char *path = getenv("OPENBTS_NET_SOCKET");
+	if (path == NULL || *path == 0) { path = "/var/run/org.openbts.net.sock"; }
+	if (strcmp(addrstr,"192.168.99.0/24") != 0) {
+		MGINFO("GGSN: openbts-net only serves 192.168.99.0/24, not %s; trying without it",addrstr);
+		return -1;
+	}
+	struct sockaddr_un sa;
+	memset(&sa,0,sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	if (strlen(path) >= sizeof(sa.sun_path)) { return -1; }
+	strcpy(sa.sun_path,path);
+	int sock = socket(AF_UNIX,SOCK_STREAM,0);
+	if (sock < 0) { return -1; }
+	if (connect(sock,(struct sockaddr*)&sa,sizeof(sa)) < 0) {
+		MGINFO("GGSN: no openbts-net helper at %s (%s); trying to do it here",path,strerror(errno));
+		close(sock);
+		return -1;
+	}
+	struct timeval tv;
+	tv.tv_sec = 20; tv.tv_usec = 0;	// the helper runs pfctl and ifconfig before it answers
+	setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+	const char request[] = "OPEN 192.168.99.0/24\n";
+	if (write(sock,request,sizeof(request) - 1) != (ssize_t) (sizeof(request) - 1)) {
+		close(sock);
+		return -1;
+	}
+	char text[200];
+	char control[CMSG_SPACE(sizeof(int))];
+	struct iovec iov;
+	iov.iov_base = text;
+	iov.iov_len = sizeof(text) - 1;
+	struct msghdr msg;
+	memset(&msg,0,sizeof(msg));
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = control;
+	msg.msg_controllen = sizeof(control);
+	ssize_t n = recvmsg(sock,&msg,0);
+	if (n <= 0) {
+		MGERROR("GGSN: openbts-net did not answer: %s\n",strerror(errno));
+		close(sock);
+		return -1;
+	}
+	text[n] = 0;
+	while (n > 0 && (text[n-1] == '\n' || text[n-1] == '\r')) { text[--n] = 0; }
+	struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+	int fd = -1;
+	if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(sizeof(int))) {
+		memcpy(&fd,CMSG_DATA(c),sizeof(int));
+	}
+	if (strncmp(text,"OK ",3) != 0 || fd < 0) {
+		MGERROR("GGSN: openbts-net refused: %s\n",text);
+		if (fd >= 0) { close(fd); }
+		close(sock);
+		return -1;
+	}
+	fcntl(fd,F_SETFD,FD_CLOEXEC);
+	fcntl(sock,F_SETFD,FD_CLOEXEC);
+	helper_socket = sock;
+	MGINFO("GGSN tunnel from openbts-net: %s",text + 3);
+	return fd;
+}
+
 // The addrstr is the tunnel address and must include the mask, eg: "192.168.2.0/24"
 EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr, int maskbits)
 {
@@ -285,6 +357,10 @@ EXPORT int ip_tun_open(const char *tname, const char *addrstr) // int32_t ipaddr
 	// the configured tunnel name (tname) cannot be honoured. Needs root.
 	// The interface lives as long as this fd does, so unlike Linux there is no
 	// persistent device to attach to or clean up.
+	if (geteuid() != 0 || getenv("OPENBTS_NET_SOCKET") != NULL) {
+		int helped = helper_tun_open(addrstr);
+		if (helped >= 0) { return helped; }
+	}
 	int fd = socket(PF_SYSTEM,SOCK_DGRAM,SYSPROTO_CONTROL);
 	if (fd < 0) {
 		MGERROR("could not create utun control socket: %s\n",strerror(errno));
@@ -372,8 +448,9 @@ EXPORT int ip_tun_write(int fd, const void *buf, size_t len)
 
 void ip_init()
 {
-	// Forward packets between the tunnel and the uplink. Needs root, like everything else
-	// about GPRS here.
+	// Forward packets between the tunnel and the uplink. Needs root; without root the
+	// openbts-net helper does this when the tunnel is opened.
+	if (geteuid() != 0) { return; }	// not root: openbts-net turns forwarding on, if it is used
 	int one = 1;
 	if (sysctlbyname("net.inet.ip.forwarding",NULL,NULL,&one,sizeof(one)) < 0) {
 		MGERROR("could not enable net.inet.ip.forwarding: %s\n",strerror(errno));

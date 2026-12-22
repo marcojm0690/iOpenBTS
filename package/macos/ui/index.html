@@ -150,6 +150,20 @@
   </section>
 
   <section>
+    <h2>Mobile data</h2>
+    <p class="dim">Lets phones use the internet through this Mac's connection (GPRS: slow, tens of kbit/s, and not
+      encrypted over the air). Phones are kept off your home network and off the Mac itself, and use public DNS
+      (1.1.1.1, 8.8.8.8). It needs a small helper that runs as root only while data is in use: install it once with
+      <code>package/macos/net/install-net.sh</code> in Terminal (it asks for your password). Data takes some of the
+      cell's traffic channels, and counts when the cell is started again.</p>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="d-enabled"> Mobile data on</label>
+      <span id="d-state" class="dim"></span>
+      <span id="d-note" class="dim"></span>
+    </div>
+  </section>
+
+  <section>
     <h2>Broadcast</h2>
     <p class="dim">One message shown on every phone in range that has cell broadcast switched on (many phones have it off).
       It takes one of the cell's signalling channels, so it is off until you ask, and the cell must be stopped and
@@ -288,6 +302,12 @@ function renderBroadcast(b, voicemailOk) {
   $("b-list").textContent = b.active ? b.message : "";
 }
 
+function renderData(d) {
+  if (document.activeElement !== $("d-enabled")) $("d-enabled").checked = d.enabled;
+  $("d-state").textContent = !d.helper ? (d.enabled ? "Helper not installed: data stays off until install-net.sh has been run." : "Helper not installed.")
+    : d.enabled ? "On after the cell starts." : "Helper installed. Off.";
+}
+
 let smsEditing = false;
 function renderSms(t) {
   if (!smsEditing) {
@@ -347,6 +367,7 @@ function render() {
   renderOutside(s.outside, s.daemons.some(d => d.name === "freeswitch" && d.pid));
   renderSms(s.sms);
   renderBroadcast(s.broadcast, s.voicemail);
+  renderData(s.data);
   if (s.wanted || up)
     lines.push(`\nUSB stalls recovered: receive ${s.stalls.rx}, transmit ${s.stalls.tx} · restarts: ${s.exits}`);
   $("cli").textContent = lines.join("\n");
@@ -374,7 +395,8 @@ async function refresh() {
 function noteFor(path) {
   return path === "/api/name" ? "saved" : path === "/api/outside" || path === "/api/outside-forget" ? "o-note"
     : path === "/api/sms" || path === "/api/sms-forget" ? "s-note"
-    : path.startsWith("/api/broadcast") ? "b-note" : "error";
+    : path.startsWith("/api/broadcast") ? "b-note"
+    : path === "/api/data" ? "d-note" : "error";
 }
 
 async function post(path, body) {
@@ -428,6 +450,7 @@ $("s-forget").onclick = () => {
   if (confirm("Remove the account and token? Phone permissions are kept."))
     post("/api/sms-forget");
 };
+$("d-enabled").onchange = () => post("/api/data", {enabled: $("d-enabled").checked});
 $("b-enabled").onchange = () => post("/api/broadcast", {enabled: $("b-enabled").checked});
 $("broadcast").onsubmit = e => { e.preventDefault(); post("/api/broadcast-send", {text: $("b-text").value}); };
 $("b-stop").onclick = () => post("/api/broadcast-stop");

@@ -18,6 +18,7 @@ import secrets
 import signal
 import socket
 import sqlite3
+import stat
 import struct
 import subprocess
 import sys
@@ -62,6 +63,9 @@ responder = None
 # Cell broadcast: a message shown on every phone that has it switched on. Needs a restart to start.
 BROADCAST_FILE = os.path.join(CONFIG_DIR, "broadcast.json")
 BROADCAST_DB = os.path.join(PREFIX, "var", "run", "openbts", "SMSCB.db")
+DATA_FILE = os.path.join(CONFIG_DIR, "data.json")
+NET_SOCKET = os.environ.get("OPENBTS_NET_SOCKET", "/var/run/org.openbts.net.sock")
+DATA_DNS = "1.1.1.1 8.8.8.8"   # public resolvers: the Mac's own are on the home network, which phones may not reach
 
 # name, binary, environment variable that selects its config database
 DAEMONS = [
@@ -646,6 +650,13 @@ def prepare_cell_extras():
     set_cell_config("SIP.Proxy.USSD", "%s:%d" % (ussd.HOST, ussd.PORT))
     os.makedirs(os.path.dirname(BROADCAST_DB), exist_ok=True)
     set_cell_config("Control.SMSCB.Table", BROADCAST_DB if load_broadcast()["enabled"] else "")
+    data = data_status()
+    if data["enabled"] and data["helper"]:
+        # firewall level 2 keeps the phones off every private range, so off your home network
+        for key, value in (("GPRS.Enable", "1"), ("GGSN.Firewall.Enable", "2"), ("GGSN.DNS", DATA_DNS)):
+            set_cell_config(key, value)
+    else:
+        set_cell_config("GPRS.Enable", "0")
 
 
 def load_broadcast():
@@ -663,6 +674,33 @@ def change_broadcast(form):
         raise RuntimeError("Invalid request.")
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(BROADCAST_FILE, "w", encoding="utf-8") as f:
+        json.dump({"enabled": form["enabled"]}, f)
+
+
+def helper_installed():
+    """The openbts-net socket exists and is this user's: only then can the cell get a tunnel without root."""
+    try:
+        info = os.stat(NET_SOCKET)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+
+
+def data_status():
+    try:
+        with open(DATA_FILE, encoding="utf-8") as f:
+            enabled = json.load(f).get("enabled") is True
+    except (OSError, ValueError, AttributeError):
+        enabled = False
+    return {"enabled": enabled, "helper": helper_installed()}
+
+
+def change_data(form):
+    """Mobile data on or off. It is read when the cell starts."""
+    if not isinstance(form.get("enabled"), bool):
+        raise RuntimeError("Invalid request.")
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump({"enabled": form["enabled"]}, f)
 
 
@@ -870,6 +908,7 @@ def status(cell):
         "outside": dict(outside.public(line), state=outside_state() if ready else None,
                         numbers=sorted(set(subscribers().values()))),
         "broadcast": broadcast_status(running),
+        "data": data_status(),
         "ussd": {"state": responder.error if responder and responder.error else "ok"},
         "voicemail": voicemail.available(),
         "sms": dict(sms_gateway.public(sms_gateway.load(SMS_FILE)),
@@ -960,6 +999,8 @@ def serve():
                     change_sms(body)
                 elif self.path == "/api/sms-forget":
                     forget_sms()
+                elif self.path == "/api/data":
+                    change_data(body)
                 elif self.path == "/api/broadcast":
                     change_broadcast(body)
                 elif self.path == "/api/broadcast-send":

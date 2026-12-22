@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.openbts.net</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/PrivilegedHelperTools/org.openbts.net</string>
+	</array>
+	<!-- No RunAtLoad and no KeepAlive: launchd owns the socket and starts the helper only when
+	     the cell connects to it; the helper leaves when the cell lets go. The socket belongs to
+	     one user and is closed to everyone else. -->
+	<key>Sockets</key>
+	<dict>
+		<key>Listeners</key>
+		<dict>
+			<key>SockPathName</key>
+			<string>/var/run/org.openbts.net.sock</string>
+			<key>SockPathMode</key>
+			<integer>384</integer>
+			<key>SockPathOwner</key>
+			<integer>__UID__</integer>
+		</dict>
+	</dict>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

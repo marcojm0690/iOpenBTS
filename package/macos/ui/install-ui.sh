@@ -8,7 +8,7 @@
 #
 # Build first (preinstall.sh, or: gmake here plus subscriberRegistry and smqueue
 # in deps/). Re-run after a rebuild to update the copies. Existing config
-# databases are kept. GPRS needs root for utun, so it is not available this way.
+# databases are kept. Mobile data (GPRS) needs a root helper: run package/macos/net/install-net.sh once.
 
 set -euo pipefail
 
