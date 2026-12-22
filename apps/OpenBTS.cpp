@@ -622,9 +622,13 @@ int main(int argc, char *argv[])
 	if (!haveTRX) {
 		//LOG(ALERT) << "starting the transceiver";
 		transceiverThread.start((void*(*)(void*)) startTransceiver, NULL);
-		// sleep to let the FPGA code load
-		// TODO: we should be "pinging" the radio instead of sleeping
+		// Wait for it to answer. It opens the radio before its control port, and
+		// loading the FPGA of a freshly plugged radio outlasts the retries of the
+		// first commands, which left the cell "ready" with the radio switched off.
 		sleep(5);
+		for (int i = 0; i < 12 && !gTRX.ARFCN(0)->trxRunning(); i++) {		// about 60 s
+			LOG(NOTICE) << "waiting for the transceiver to open the radio";
+		}
 	} else {
 		LOG(NOTICE) << "transceiver already running";
 	}
